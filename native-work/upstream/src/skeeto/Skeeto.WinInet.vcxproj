@@ -1,0 +1,65 @@
+﻿<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{08C2C655-48D7-418D-9A82-9ECA76472FE2}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <IntDir>$(MSBuildProjectDirectory)\obj\msbuild\wininet\</IntDir>
+    <OutDir>$(IntDir)</OutDir>
+    <TargetName>wininet</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <Import Project="Skeeto.Native.props" />
+  <PropertyGroup>
+    <GeneratedDir>$(IntDir)generated\</GeneratedDir>
+    <SystemWinInet>$(WINDIR)\SysWOW64\wininet.dll</SystemWinInet>
+    <WinInetGenerator>$(MSBuildProjectDirectory)\..\..\tools\generate_wininet_proxy.py</WinInetGenerator>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <AdditionalIncludeDirectories>core;plugin_sdk\include;$(GeneratedDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
+      <ImportLibrary>$(IntDir)wininet.lib</ImportLibrary>
+      <ModuleDefinitionFile>$(GeneratedDir)wininet.def</ModuleDefinitionFile>
+      <AdditionalOptions>/IGNORE:4222 %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="bootstrap\wininet_proxy.cpp" />
+    <Object Include="$(IntDir)thunks.obj" />
+    <GeneratedWinInet Include="$(GeneratedDir)wininet.def;$(GeneratedDir)wininet_thunks.asm;$(GeneratedDir)wininet_exports.inc;$(GeneratedDir)wininet_catalog.json" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="InvalidateWinInetExports" BeforeTargets="GenerateWinInetExports">
+    <Delete Files="$(IntDir)exports.stamp" Condition="!Exists('%(GeneratedWinInet.Identity)')" />
+  </Target>
+  <Target Name="GenerateWinInetExports" BeforeTargets="ClCompile"
+          Inputs="$(SystemWinInet);$(WinInetGenerator)"
+          Outputs="$(IntDir)exports.stamp">
+    <Exec Command="python &quot;$(WinInetGenerator)&quot; --system &quot;$(SystemWinInet)&quot; --output &quot;$(GeneratedDir).&quot;" />
+    <Touch Files="$(IntDir)exports.stamp" AlwaysCreate="true" />
+  </Target>
+  <Target Name="AssembleWinInetThunks" BeforeTargets="ComputeLinkInputsFromProject" DependsOnTargets="GenerateWinInetExports"
+          Inputs="$(GeneratedDir)wininet_thunks.asm;$(MSBuildProjectFullPath)"
+          Outputs="$(IntDir)thunks.obj">
+    <Exec Command="ml /nologo /c /coff /Fo &quot;$(IntDir)thunks.obj&quot; &quot;$(GeneratedDir)wininet_thunks.asm&quot;" />
+  </Target>
+</Project>

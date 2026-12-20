@@ -1,0 +1,109 @@
+param([string]$Tools="$PSScriptRoot\native-work\toolchain",[string]$LiveGame="",[ValidateSet('Core','Hub','Tests','Offline')][string]$Target='Core')
+$ErrorActionPreference='Stop'
+$root=Join-Path $PSScriptRoot 'native-work'
+$src=Join-Path $root 'upstream\src\skeeto'
+$vc=Join-Path $Tools 'VC\Tools\MSVC\14.44.35207'
+$sdk=Join-Path $Tools 'SDK'
+$inc=Join-Path $sdk 'Include\10.0.26100.0'
+$bin=Join-Path $vc 'bin\Hostx64\x86'
+$rc=Join-Path $sdk 'bin\10.0.26100.0\x64'
+$out=Join-Path $root 'out'
+$obj=Join-Path $root 'obj'
+$old=@{}
+foreach($k in 'PATH','LIB','INCLUDE','TMP','TEMP','SERVER_PLUS_F4_TEST_GAME'){ $old[$k]=[Environment]::GetEnvironmentVariable($k) }
+foreach($p in $out,$obj,"$src\obj\cache_host","$root\tmp"){[void][IO.Directory]::CreateDirectory($p)}
+function Invoke-NativeStep([string]$Tool,[string[]]$Arguments,[string]$Log){
+    $file=Join-Path $out $Log
+    & $Tool @Arguments *> $file
+    if($LASTEXITCODE){
+        Get-Content $file -Tail 14
+        throw "Build failed. See $file"
+    }
+    "OK $Log"
+}
+Push-Location $src
+try{
+    $env:PATH="$bin;$rc;$env:PATH"
+    $env:INCLUDE="$vc\include;$inc\ucrt;$inc\shared;$inc\um;$inc\winrt"
+    $env:LIB="$vc\lib\x86;$sdk\ucrt\x86;$sdk\um\x86"
+    $env:TEMP=$env:TMP="$root\tmp"
+    $flags=@('/nologo','/utf-8','/std:c++17','/EHsc','/MT','/O2','/W3','/DWIN32','/D_CRT_SECURE_NO_WARNINGS','/Icore','/Iplugin_sdk\include')
+    $flags+="/I$obj"
+    if($Target -eq 'Tests'){
+        if(!$LiveGame){throw 'Specify -LiveGame with the Steam game directory'}
+        $env:SERVER_PLUS_F4_TEST_GAME=(Resolve-Path -LiteralPath $LiveGame).Path
+    }
+    [IO.File]::WriteAllText("$obj\SnapshotPath.h",'#include "NativePaths.h"')
+    $flags+="/I$PSScriptRoot"
+    $cl="$bin\cl.exe"
+    $baseLibs=@('kernel32.lib','user32.lib','gdi32.lib','winspool.lib','comdlg32.lib','advapi32.lib','shell32.lib','ole32.lib','oleaut32.lib','uuid.lib','odbc32.lib','odbccp32.lib')
+    if($Target -eq 'Core'){
+        Invoke-NativeStep $cl ($flags+@('cache_host\skeeto_cache_host.cpp',"/Fo$obj\cache_host.obj",'/Feobj\cache_host\skeeto_cache_host.exe','/link','/LARGEADDRESSAWARE','/MANIFEST:NO')+$baseLibs) 'host.log'
+        Invoke-NativeStep "$rc\rc.exe" @('/nologo','/fo',"$obj\skeeto_resources.res",'skeeto_resources.rc') 'resources.log'
+    }
+    [xml]$project=Get-Content Skeeto.Core.vcxproj -Raw
+    $files=@($project.Project.ItemGroup.ClCompile |ForEach-Object {$_.Include}|Where-Object {$_})
+    if($files.Count -lt 200){throw 'Missing compilation units'}
+    if($Target -eq 'Offline'){
+        Invoke-NativeStep $cl ($flags+@('/DSERVER_PLUS_TEST',"$PSScriptRoot\NativeOfflineTest.cpp","/Fo$obj\offline.obj","/Fe$out\offline.exe",'/link','/MANIFEST:NO')+$baseLibs) 'offline-build.log'
+        Set-Location $out
+        & "$out\offline.exe"
+        if($LASTEXITCODE){throw 'Offline checks failed'}
+        return
+    }
+    if($Target -eq 'Tests'){
+        Set-Location -LiteralPath $out
+        Invoke-NativeStep $cl ($flags+@('/DSERVER_PLUS_TEST',"$PSScriptRoot\NativePanelTest.cpp","/Fo$obj\panel_test.obj","/Fe$out\panel_test.exe",'/link','/MANIFEST:NO')+$baseLibs) 'test-build.log'
+        & "$out\panel_test.exe"
+        if($LASTEXITCODE){throw 'Panel checks failed'}
+        & "$out\panel_test.exe" --warm
+        if($LASTEXITCODE){throw 'Warm-start checks failed'}
+        $candidate="$out\server-plus-f4-v020.dll"
+        if((Get-Item $candidate).LastWriteTimeUtc -lt (Get-Item "$PSScriptRoot\NativePanel.h").LastWriteTimeUtc){throw 'Rebuild Hub before tests'}
+        [IO.File]::WriteAllText("$candidate.sha256",(Get-FileHash $candidate).Hash)
+        return
+    }
+    $flags+=@('/Oy-','/wd4100','/wd4244','/wd4458','/wd4996','/c','/MP4')
+    $name='baseline'
+    if($Target -eq 'Core'){
+        "Compiling $($files.Count) x86 translation units"
+        Invoke-NativeStep $cl ($flags+@("/Fo$obj\")+$files) 'compile.log'
+    }else{
+        if(!(Test-Path "$out\baseline.dll")){throw 'Build Core first'}
+        $name='server-plus-f4-v020'
+        $hub=Get-Content core\ui_main\skeeto_mainui_hub.cpp -Raw -Encoding utf8
+        $edits=[ordered]@{
+            'bool MainUiHubDispatch(int action){'='#include "NativeInput.h"'+[char]10+'#include "PreviewPaint.h"'+[char]10+'static ServerPlus::Panel plusPanel; static ServerPlus::Input plusInput;'+[char]10+'bool MainUiHubDispatch(int action){ if(plusInput.action(plusPanel,g_mainUiPanel,action,g_mainUiMouseMode)){if(plusPanel.joinPressed || plusPanel.doubleJoin){char cmd[64]{};if(plusPanel.connectCommand(cmd)){plusPanel.active=false;plusPanel.clearSelection();plusInput.close();MainUiRestore();EngClientCmdUnrestricted(cmd);}}++g_mainUiTextRevision;return true;}'
+            'const int bw=U(312),gap=U(24);'="if(plusPanel.active && registration){if(!g_mainUiUnderlay){plusPanel.tick(GetTickCount());if(plusInput.poll(plusPanel))++g_mainUiTextRevision;}bool changed=plusPanel.sync();changed|=plusPanel.history(g_mainUiHub.recent,g_mainUiHub.recentCount,g_optMainUiRememberServers,g_mainUiHub.revision);changed|=plusPanel.previewTick();if(changed)++g_mainUiTextRevision;}`n  if(plusPanel.draw(x,oy,U,button,text,[&](int px,int py,int pw,int ph){return registration||ServerPlus::paintCover(px,py,pw,ph);})) {if(registration && plusInput.pollSort(plusPanel))++g_mainUiTextRevision;return;}`n  const int bw=U(ServerPlus::headWidth),gap=U(ServerPlus::gap);"
+            'MainUiServicesSetWanted(show, query);'='if(plusPanel.active && (g_mainUiPanel!=5 || !g_mainUiDraw || g_mainUiNative)){plusInput.close();plusPanel.active=false;plusPanel.clearSelection();} MainUiServicesSetWanted(show, query);'
+            'label,width,g_mainUiHubRowsRevision);'='label,width,plusPanel.active?g_mainUiTextRevision:g_mainUiHubRowsRevision);'
+        }
+        foreach($anchor in $edits.Keys){
+            if([regex]::Matches($hub,[regex]::Escape($anchor)).Count -ne 1){throw "Unexpected source: $anchor"}
+            $hub=$hub.Replace($anchor,$edits[$anchor])
+        }
+        $copy=Join-Path $obj 'hub_probe.cpp'
+        [IO.File]::WriteAllText($copy,('#define WIN32_LEAN_AND_MEAN'+[char]10+'#include "NativePanel.h"'+[char]10+$hub),[Text.UTF8Encoding]::new($false))
+        $service=Get-Content core\ui_main\skeeto_mainui_services.cpp -Raw -Encoding utf8
+        $anchor='void MainUiServicesWorkerPump(){'
+        if([regex]::Matches($service,[regex]::Escape($anchor)).Count -ne 1){throw 'Worker hook not found'}
+        $service=$service.Replace($anchor,$anchor+'ServerPlus::bridge.pump();')
+        $service=$service.Replace('void MainUiServicesShutdown(){','void MainUiServicesShutdown(){ServerPlus::bridge.stop();')
+        $service=$service.Replace('#include <Windows.h>',('#include <Windows.h>'+[char]10+'#include "NativeSnapshot.h"'))
+        [IO.File]::WriteAllText("$obj\service_probe.cpp",$service,[Text.UTF8Encoding]::new($false))
+        Invoke-NativeStep $cl ($flags+@("/I$PSScriptRoot",'/Icore\ui_main',"/Fo$obj\service_probe.obj","$obj\service_probe.cpp")) 'service.log'
+        Invoke-NativeStep $cl ($flags+@("/I$PSScriptRoot",'/Icore\ui_main',"/Fo$obj\hub_probe.obj",$copy)) 'hub.log'
+    }
+    $libs=($project.Project.ItemDefinitionGroup.Link.AdditionalDependencies -split ';')|Where-Object {$_ -like '*.lib'}
+    $objects=$files | ForEach-Object {
+        $unit=[IO.Path]::GetFileNameWithoutExtension($_)
+        if($Target -eq 'Hub' -and $unit -eq 'skeeto_mainui_hub'){$unit='hub_probe'}
+        if($Target -eq 'Hub' -and $unit -eq 'skeeto_mainui_services'){$unit='service_probe'}
+        Join-Path $obj ($unit+'.obj')
+    }
+    Invoke-NativeStep "$bin\link.exe" (@('/nologo','/DLL','/MACHINE:X86','/MANIFEST:NO','/SUBSYSTEM:WINDOWS','/INCREMENTAL:NO',"/OUT:$out\$name.dll","/IMPLIB:$out\$name.lib","$obj\skeeto_resources.res")+$libs+$baseLibs+$objects) "$name-link.log"
+    Get-FileHash "$out\$name.dll" |Format-List
+}finally{
+    Pop-Location
+    foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}
+}

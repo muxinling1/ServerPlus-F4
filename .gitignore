@@ -1,0 +1,35 @@
+# Build outputs and runtime data
+*.exe
+*.dll
+*.lib
+*.obj
+*.pdb
+*.exp
+*.res
+*.bin
+*.zip
+*.cache
+*.snapshot
+*.cfg
+*.ini
+*.log
+*.tmp
+*.bak
+/native-work/*
+!/native-work/upstream/
+/native-work/upstream/src/skeeto/obj/
+
+# Media and game asset archives
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.gif
+*.ico
+*.webp
+*.mp3
+*.wav
+*.ogg
+*.mp4
+*.webm
+*.vpk

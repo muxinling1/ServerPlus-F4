@@ -1,0 +1,47 @@
+#pragma once
+#include <Windows.h>
+#include <atomic>
+extern bool g_optAdrenHud;
+extern int g_adrenHudAlign;
+extern bool g_adrenHudAbs;
+extern int g_adrenHudOffX;
+extern int g_adrenHudOffY;
+extern int g_adrenHudFont;
+extern int g_adrenHudScale;
+extern int g_adrenHudLayoutFont;
+extern bool g_optShoveHud;
+extern int g_shoveHudAlign;
+extern bool g_shoveHudAbs;
+extern int g_shoveHudOffX;
+extern int g_shoveHudOffY;
+extern int g_shoveHudFont;
+extern int g_shoveHudScale;
+extern int g_shoveHudLayoutFont;
+extern int g_offAdrenalineActive;
+extern int g_offShovePenalty;
+extern int g_offNextShoveTime;
+extern void* g_engine;
+extern void* g_entlist;
+extern std::atomic_bool g_run;
+bool SkeetoFeaturesOn();
+bool HudWantsDraw(bool opt, int page);
+bool HudMenuPage(int page);
+bool HudLayoutPeer(bool opt, int page);
+bool MenuEnsureSurf();
+bool EngInGame();
+bool EngDrawingLoading();
+bool IdleSwapDeferEntityHud(bool preview);
+int EngLocal();
+void* EntGet(int index);
+bool EntReadable(void* ent);
+bool PtrCommitted(const void* p);
+float EngClientCurTime();
+void* CvarFind(const char* name);
+bool CvarReadPair(void* var, int* n, float* f);
+int CvarGetIntRange(const char* name, int lo, int hi, int def);
+int ConVarReadIntBounded(void* var, int lo, int hi);
+const char* ReadMpGamemode();
+void ClampAdrenHud();
+void ClampShoveHud();
+void AdrenHudInvalidateFont();
+void ShoveHudInvalidateFont();

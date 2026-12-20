@@ -1,0 +1,131 @@
+using System;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Text;
+using System.Threading;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+internal static partial class Probe {
+    sealed class PreviewWorker {
+        readonly MapCatalog catalog;
+        readonly string prefix;
+        readonly CoverCache cache=new CoverCache(48);
+        const int Pixels=256*128*4, Size=1024+Pixels;
+        volatile bool directoryFinished;
+        readonly Semaphore network=new Semaphore(2,2);
+        internal volatile bool Visible;
+        public PreviewWorker(MapCatalog c,string p){catalog=c;prefix=p;}
+        public void Start(){
+            ThreadPool.QueueUserWorkItem(delegate{
+                try{
+                    var index=MapCatalog.ParseDirectory(Encoding.UTF8.GetString(MapCatalog.GetPublic(MapCatalog.Guide)));
+                    if(index.Count>40)catalog.remote=index;
+                }catch(Exception){ /* offline catalog stays available */ }
+                finally{directoryFinished=true;}
+            });
+            var worker=new Thread(Loop);worker.IsBackground=true;worker.Start();
+        }
+        static byte[] Raster(Image src){
+            using(var image=new Bitmap(256,128,PixelFormat.Format32bppArgb)){
+                using(var g=Graphics.FromImage(image)){
+                    g.Clear(Color.FromArgb(20,24,27));
+                    double s=Math.Min(256.0/src.Width,128.0/src.Height);
+                    int w=Math.Max(1,(int)(s*src.Width)),h=Math.Max(1,(int)(s*src.Height));
+                    g.DrawImage(src,(256-w)/2,(128-h)/2,w,h);
+                }
+                var rect=image.LockBits(new Rectangle(0,0,256,128),ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
+                byte[] bytes=new byte[Pixels];
+                try{Marshal.Copy(rect.Scan0,bytes,0,bytes.Length);}finally{image.UnlockBits(rect);}
+                for(int i=0;i<bytes.Length;i+=4){byte b=bytes[i];bytes[i]=bytes[i+2];bytes[i+2]=b;}
+                return bytes;
+            }
+        }
+        string PictureKey(MapInfo map){
+            return map.Code!="" && catalog.textures.ContainsKey(map.Code)?"vtf:"+map.Code:map.Cover;
+        }
+        byte[] Picture(MapInfo map){
+            string key=PictureKey(map);
+            if(key=="")return null;
+            byte[] result=cache.Get(key);
+            if(result!=null)return result;
+            byte[] vtf;
+            if(map.Code!="" && catalog.textures.TryGetValue(map.Code,out vtf)){
+                using(var bitmap=Browser.DecodeVtf(vtf)){if(bitmap!=null)result=Raster(bitmap);}
+            }else if(map.Cover!=""){
+                using(var data=new MemoryStream(MapCatalog.GetPublic(map.Cover)))
+                using(var img=Image.FromStream(data,false,true)){
+                    if(img.Width<=4096 && img.Height<=4096)result=Raster(img);
+                }
+            }
+            cache.Put(key,result);
+            return result;
+        }
+        static void Reply(MemoryMappedViewAccessor view,int seq,MapInfo map,string installed,byte[] pixels,int state){
+            if(view.ReadInt32(0)!=seq)return;
+            using(var data=new MemoryStream())
+            using(var writer=new BinaryWriter(data)){
+                writer.Write(state);
+                FixedText(writer,map.Title,96);FixedText(writer,map.Chapter,80);
+                FixedText(writer,map.Author==""?"未提供":map.Author,80);
+                FixedText(writer,map.Source,56);FixedText(writer,installed,48);
+                FixedText(writer,map.Url,80);
+                writer.Flush();byte[] b=data.ToArray();
+                view.Write(128,0);Thread.MemoryBarrier();
+                view.WriteArray(132,b,0,b.Length);
+                if(pixels!=null)view.WriteArray(1024,pixels,0,Pixels);
+                Thread.MemoryBarrier();view.Write(128,seq);
+            }
+        }
+        void Loop(){
+            try{
+                using(var mm=MemoryMappedFile.OpenExisting(prefix+"preview"))
+                using(var view=mm.CreateViewAccessor(0,Size)){
+                    int last=0;bool wasOnline=false;
+                    while(!Stopping){
+                        Thread.Sleep(90);
+                        Visible=unchecked((uint)(Environment.TickCount-view.ReadInt32(4)))<3000;
+                        int seq=view.ReadInt32(0);
+                        if(!Visible || seq==0 || (seq==last && directoryFinished==wasOnline))continue;
+                        bool ready=directoryFinished;
+                        byte[] buf=new byte[96];view.ReadArray(8,buf,0,buf.Length);
+                        string raw=Encoding.Unicode.GetString(buf).Split('\0')[0];
+                        if(view.ReadInt32(0)!=seq)continue;
+                        last=seq;wasOnline=ready;
+                        var map=catalog.Lookup(raw);
+                        string installed=catalog.InstallLabel(raw,map);
+                        string imageKey=PictureKey(map);
+                        var hit=cache.Get(imageKey);
+                        if(hit!=null){
+                            lock(view)Reply(view,seq,map,installed,hit,2);
+                            continue;
+                        }
+                        bool pending=imageKey!="" || (!ready && map.Code=="");
+                        lock(view)Reply(view,seq,map,installed,null,pending?1:0);
+                        if(imageKey=="")continue;
+                        Thread.Sleep(175);
+                        if(view.ReadInt32(0)!=seq)continue;
+                        if(map.Code=="" || !catalog.textures.ContainsKey(map.Code)){
+                            ThreadPool.QueueUserWorkItem(delegate{
+                                network.WaitOne();
+                                try{
+                                    if(Stopping || view.ReadInt32(0)!=seq)return;
+                                    byte[] remote=null;
+                                    try{remote=Picture(map);}catch(Exception){}
+                                    lock(view)Reply(view,seq,map,installed,remote,remote==null?0:2);
+                                }catch(ObjectDisposedException){}
+                                finally{network.Release();}
+                            });
+                        }else{
+                            byte[] pixels=null;
+                            try{pixels=Picture(map);}catch(Exception){}
+                            lock(view)Reply(view,seq,map,installed,pixels,pixels==null?0:2);
+                        }
+                    }
+                }
+            }catch(Exception){Visible=false;}
+        }
+    }
+}

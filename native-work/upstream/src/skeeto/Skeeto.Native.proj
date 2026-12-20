@@ -1,0 +1,11 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="Build">
+    <MSBuild Projects="Skeeto.CacheHost.vcxproj;Skeeto.Core.vcxproj;Skeeto.WinInet.vcxproj;Skeeto.Setup.vcxproj"
+             BuildInParallel="false" StopOnFirstFailure="true"
+             Properties="Configuration=Release;Platform=Win32" Targets="Build" />
+    <!-- Keep tracked link outputs under each project before publishing the runtime copies. -->
+    <Copy SourceFiles="obj\msbuild\core\skeeto.dll;obj\msbuild\wininet\wininet.dll"
+          DestinationFiles="..\..\runtime\dll\skeeto.dll;..\..\runtime\bootstrap\wininet.dll"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

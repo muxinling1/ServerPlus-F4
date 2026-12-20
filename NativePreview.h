@@ -1,0 +1,93 @@
+#pragma once
+#include <windows.h>
+#include <atomic>
+#include <cwchar>
+#include <cstring>
+#include <cstddef>
+namespace ServerPlus {
+struct PreviewInfo {
+    LONG state;
+    wchar_t title[96],chapter[80],author[80],source[56],installed[48],url[80];
+};
+struct PreviewMemory {
+    volatile LONG request;
+    volatile LONG heartbeat;
+    wchar_t raw[48];
+    volatile LONG ruleRequest,ip,port,ruleReply,mode,difficulty;
+    volatile LONG response;
+    PreviewInfo info;
+    BYTE reserved[8];
+    BYTE rgba[256*128*4];
+};
+static_assert(offsetof(PreviewMemory,response)==128 && offsetof(PreviewMemory,rgba)==1024,"preview IPC layout");
+inline bool validLink(const wchar_t* url){
+    if(!wcscmp(url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=2822676401&l=english"))return true;
+    const wchar_t* prefixes[]={L"https://steamcommunity.com/sharedfiles/filedetails/?id=",L"https://www.gamemaps.com/details/"};
+    for(auto prefix:prefixes){
+        size_t n=wcslen(prefix);
+        if(wcsncmp(url,prefix,n))continue;
+        const auto suffix=url+n;
+        return *suffix && wcslen(suffix)<=20 && wcsspn(suffix,L"0123456789")==wcslen(suffix);
+    }
+    return false;
+}
+struct Preview {
+    HANDLE file=nullptr;
+    std::atomic<PreviewMemory*> mapped{nullptr};
+    LONG token=0;
+    wchar_t current[48]{};
+    PreviewInfo info{};
+    BYTE pixels[256*128*4]{};
+    bool shown=false;
+    DWORD since=0;
+    unsigned serial=0;
+    void start(){
+        if(mapped.load())return;
+        wchar_t path[96];
+        swprintf_s(path,L"Local\\ServerPlus13.%lu.preview",GetCurrentProcessId());
+        file=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(PreviewMemory),path);
+        if(!file)return;
+        auto view=static_cast<PreviewMemory*>(MapViewOfFile(file,FILE_MAP_WRITE,0,0,sizeof(PreviewMemory)));
+        if(!view){CloseHandle(file);file=nullptr;return;}
+        InterlockedExchange(&view->request,0);
+        InterlockedExchange(&view->response,0);
+        mapped.store(view);
+    }
+    void stop(){
+        if(auto view=mapped.exchange(nullptr))UnmapViewOfFile(view);
+        if(file)CloseHandle(file);
+        file=nullptr;
+    }
+    bool select(const wchar_t* code){
+        bool changed=wcscmp(current,code)!=0;
+        if(changed){
+            wcscpy_s(current,code);info={};shown=false;since=GetTickCount();++serial;
+            token=token==LONG_MAX?1:token+1;
+        }
+        auto view=mapped.load();
+        if(!view)return changed;
+        InterlockedExchange(&view->heartbeat,static_cast<LONG>(GetTickCount()));
+        if(changed || (*code && view->request!=token)){
+            InterlockedExchange(&view->request,0);
+            memset(view->raw,0,sizeof(view->raw));wcscpy_s(view->raw,code);
+            InterlockedExchange(&view->request,*code?token:0);
+        }
+        if(!*code || view->response!=token || shown)return changed;
+        MemoryBarrier();
+        PreviewInfo next=view->info;
+        if(next.state==2)memcpy(pixels,view->rgba,sizeof(pixels));
+        MemoryBarrier();
+        if(view->response!=token || next.state<0 || next.state>2)return changed;
+        next.title[95]=next.chapter[79]=next.author[79]=next.source[55]=next.installed[47]=next.url[79]=0;
+        if(!validLink(next.url))next.url[0]=0;
+        if(memcmp(&next,&info,sizeof(info))!=0){
+            info=next;shown=info.state==2;++serial;return true;
+        }
+        return changed;
+    }
+    bool url(char (&dest)[256])const{
+        return validLink(info.url) && WideCharToMultiByte(CP_UTF8,0,info.url,-1,dest,256,nullptr,nullptr)>0;
+    }
+};
+inline Preview preview;
+}

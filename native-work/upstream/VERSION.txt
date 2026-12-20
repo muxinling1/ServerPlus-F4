@@ -1,0 +1,5 @@
+Skeeto 2.3.1
+released=2026-12-18
+semver=2.3.1
+module=steam-bootstrap-transactional-update
+note=HUD suite gauges and crosshairs, Jockey airburst, quick test maps and timing polish

@@ -1,0 +1,334 @@
+﻿<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{B44241E4-6ED2-4962-A833-8810A11678C4}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <IntDir>$(MSBuildProjectDirectory)\obj\msbuild\core\</IntDir>
+    <OutDir>$(IntDir)</OutDir>
+    <TargetName>skeeto</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <Import Project="Skeeto.Native.props" />
+  <PropertyGroup>
+    <SKEETO_COMPILE_JOBS Condition="'$(SKEETO_COMPILE_JOBS)' == ''">4</SKEETO_COMPILE_JOBS>
+    <GeneratedVersion>$(MSBuildProjectDirectory)\core\skeeto_version.generated.h</GeneratedVersion>
+    <GeneratedUiIds>$(MSBuildProjectDirectory)\core\shared\skeeto_ui_ids.generated.inc</GeneratedUiIds>
+    <GeneratedMenu>$(MSBuildProjectDirectory)\core\menu\shell\skeeto_menu_catalog.generated.inc</GeneratedMenu>
+    <VersionSource>$(MSBuildProjectDirectory)\..\..\VERSION.txt</VersionSource>
+    <ToolsDir>$(MSBuildProjectDirectory)\..\..\tools</ToolsDir>
+    <EmbeddedHost>$(MSBuildProjectDirectory)\obj\cache_host\skeeto_cache_host.exe</EmbeddedHost>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <MultiProcessorCompilation Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(SKEETO_COMPILE_JOBS)', '^([2-9]|[1-5][0-9]|6[0-4])$'))">true</MultiProcessorCompilation>
+      <ProcessorNumber Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(SKEETO_COMPILE_JOBS)', '^([2-9]|[1-5][0-9]|6[0-4])$'))">$(SKEETO_COMPILE_JOBS)</ProcessorNumber>
+      <OmitFramePointers>false</OmitFramePointers>
+      <DisableSpecificWarnings>4100;4244;4458;4996;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <AdditionalIncludeDirectories>core;plugin_sdk\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <ImportLibrary>$(IntDir)skeeto.lib</ImportLibrary>
+      <AdditionalDependencies>ws2_32.lib;comdlg32.lib;user32.lib;kernel32.lib;gdi32.lib;gdiplus.lib;ole32.lib;shell32.lib;windowscodecs.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;propsys.lib;winmm.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <!-- skeeto-core-clcompile:begin -->
+    <ClCompile Include="core\bus\skeeto_proxy.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_dsp_lock.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_idle_flashlight.cpp" />
+    <ClCompile Include="core\clientux\scan\skeeto_acid_outline.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_throw_land.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_tank_predict.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_no_corpse.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_screenfade.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_script_extras.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_tongue_cut.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_hold_to_fire.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_stagger_hud.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_throw_notice.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_throw_notice_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_laser_round_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_client_dmg_num_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_tongue_cut_menu.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_client_dmg_num.cpp" />
+    <ClCompile Include="core\view\skeeto_freecam_fpb.cpp" />
+    <ClCompile Include="core\view\skeeto_tps_aim.cpp" />
+    <ClCompile Include="core\killfeed\skeeto_killfeed_mod.cpp" />
+    <ClCompile Include="core\hud\team\skeeto_mate_alert.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_voice_hud.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_tank_notice_hud.cpp" />
+    <ClCompile Include="core\settings\skeeto_memory_si_settings.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_memory_hud.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_si_presence_hud.cpp" />
+    <ClCompile Include="core\platform\skeeto_player_resource.cpp" />
+    <ClCompile Include="core\platform\skeeto_vgui_panel.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_stock_hud.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_laser_round.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_route_progress_hud.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_director_phase_hud.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_killstreak_hud.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_netgraph_hud.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_fpb_menu.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_clock_hud.cpp" />
+    <ClCompile Include="core\hud\ammo\skeeto_overlay_window.cpp" />
+    <ClCompile Include="core\view\skeeto_xhair_window.cpp" />
+    <ClCompile Include="core\view\skeeto_xhair_engine.cpp" />
+    <ClCompile Include="core\view\skeeto_xhair_style.cpp" />
+    <ClCompile Include="core\view\skeeto_xhair_surface.cpp" />
+    <ClCompile Include="core\view\skeeto_cf_xhair.cpp" />
+    <ClCompile Include="core\tab\skeeto_tab_input.cpp" />
+    <ClCompile Include="core\tab\skeeto_tab_board_state.cpp" />
+    <ClCompile Include="core\tab\skeeto_tab_board.cpp" />
+    <ClCompile Include="core\bus\skeeto_ui_reload.cpp" />
+    <ClCompile Include="core\menu\shell\skeeto_menu_discovery_runtime.cpp" />
+    <ClCompile Include="core\menu\shell\skeeto_menu_input_runtime.cpp" />
+    <ClCompile Include="core\menu\shell\skeeto_menu_paint_engine.cpp" />
+    <ClCompile Include="core\settings\skeeto_fast_load_settings.cpp" />
+    <ClCompile Include="core\platform\skeeto_native_chat.cpp" />
+    <ClCompile Include="core\tab\skeeto_panel_style.cpp" />
+    <ClCompile Include="core\tab\skeeto_panel_draw.cpp" />
+    <ClCompile Include="core\tab\skeeto_tab_avatar.cpp" />
+    <ClCompile Include="core\settings\skeeto_chapstats_settings.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_score_config.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_chapstats_score_hud.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_model.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_native.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_panel.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_panel_assets.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_paint.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_lifecycle.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_roster.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_display.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_event_state.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_events.cpp" />
+    <ClCompile Include="core\ui_esc\skeeto_escui_editor.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_editor.cpp" />
+    <ClCompile Include="core\bus\skeeto_client_runtime.cpp" />
+    <ClCompile Include="core\bus\helpers\skeeto_engine_helpers.cpp" />
+    <ClCompile Include="core\bus\helpers\skeeto_surf_helpers.cpp" />
+    <ClCompile Include="core\menu\shell\skeeto_menu_layout.cpp" />
+    <ClCompile Include="core\menu\shell\skeeto_menu_return.cpp" />
+    <ClCompile Include="core\chapstats\skeeto_chapstats_bus_bridge.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_tank_rock_notice.cpp" />
+    <ClCompile Include="core\view\skeeto_viewmodel_io.cpp" />
+    <ClCompile Include="core\view\skeeto_viewmodel_profile_codec.cpp" />
+    <ClCompile Include="core\settings\skeeto_viewmodel_settings.cpp" />
+    <ClCompile Include="core\view\skeeto_viewmodel_runtime.cpp" />
+    <ClCompile Include="core\view\skeeto_wmodel_scale.cpp" />
+    <ClCompile Include="core\settings\skeeto_cap_hud_settings.cpp" />
+    <ClCompile Include="core\nativeui\skeeto_nativeui_state.cpp" />
+    <ClCompile Include="core\nativeui\skeeto_nativeui_runtime.cpp" />
+    <ClCompile Include="core\settings\skeeto_settings_registry.cpp" />
+    <ClCompile Include="core\settings\skeeto_settings_file_read.cpp" />
+    <ClCompile Include="core\settings\skeeto_settings_file_save.cpp" />
+    <ClCompile Include="core\hud\ammo\skeeto_overlay_frame.cpp" />
+    <ClCompile Include="core\settings\skeeto_overlay_hud_settings.cpp" />
+    <ClCompile Include="core\hud\ammo\skeeto_overlay_render.cpp" />
+    <ClCompile Include="core\hud\ammo\skeeto_overlay_ui.cpp" />
+    <ClCompile Include="core\platform\skeeto_plugins.cpp" />
+    <ClCompile Include="core\platform\skeeto_cache_offload.cpp" />
+    <ClCompile Include="core\platform\skeeto_background.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_elim_hud.cpp" />
+    <ClCompile Include="core\settings\skeeto_elim_hud_settings.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_elim_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_map_hud_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_hud_nest_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_satellite_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_world_notice_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_ammo_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_killfeed_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_mate_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_voice_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_team_hud_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_hit_feedback_menu.cpp" />
+    <ClCompile Include="core\settings\skeeto_team_world_hud_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_ammo_map_hud_settings.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_ammo_map_hud_runtime.cpp" />
+    <ClCompile Include="core\settings\skeeto_clientux_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_scan_outline_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_listen_local_settings.cpp" />
+    <ClCompile Include="core\clientux\listen\skeeto_listen_local.cpp" />
+    <ClCompile Include="core\clientux\scan\skeeto_clientux_scan.cpp" />
+    <ClCompile Include="core\clientux\scan\skeeto_alarm_car_glow.cpp" />
+    <ClCompile Include="core\settings\skeeto_satellite_hud_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_notice_hud_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_perf_guard_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_client_visual_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_glow_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_hud_gate_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_menu_shell_settings.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_combat_visual_menu.cpp" />
+    <ClCompile Include="core\menu\shell\skeeto_menu_shell_pages.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_xhair_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_cf_xhair_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_feedback_picker.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_cf_feedback_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_custom_hud_hub_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_fastload_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_navigation_menu.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_ui_main_menu.cpp" />
+    <ClCompile Include="core\ui_esc\skeeto_ui_esc_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_supply_radar_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_background_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_help_debug_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_skeeto_script_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_sound_volume_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_career_archive_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_cfg_override_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_last_music_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_safe_music_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_client_convenience_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_tab_board_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_client_feature_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_si_warning_hud_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_world_names_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_survivor_glow_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_interact_scan_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_audio_client_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_visual_client_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_stock_hud_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_platform_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_supply_scan_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_crash_guard_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_local_listen_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_overlay_hud_menu.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_plugins_menu.cpp" />
+    <ClCompile Include="core\settings\skeeto_hit_feedback_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_cf_feedback_settings.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_hit_feedback.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_si_health.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_damage_events_queue.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_cf_feedback_runtime.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_local_play.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_bot_names.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_game_events.cpp" />
+    <ClCompile Include="core\view\skeeto_xhair_runtime.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_haz_hud.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_fire_gate_hud.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_adren_shove_hud.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_finale_rescue_hud.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_cfg.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_menu.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_register.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_visual.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_background.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_diag.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_nav.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_client.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_chapstats.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_kb_list_section.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_cfg_override_impl.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_skt_cvar.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_mainmenu.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_skcmd_hold_viewmodel.cpp" />
+    <ClCompile Include="core\nativeui\skeeto_nativeui_commands.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_cache_offload_hud.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_memprobe_runtime.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_reload_progress.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_crash_guard_runtime.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_sound_volume_runtime.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_catalog_precache.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_supply_scan_hud.cpp" />
+    <ClCompile Include="core\clientux\scan\skeeto_clientux_scan_kinds.cpp" />
+    <ClCompile Include="core\clientux\listen\skeeto_silent_si.cpp" />
+    <ClCompile Include="core\clientux\listen\skeeto_listen_director.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_netvars.cpp" />
+    <ClCompile Include="core\settings\skeeto_background_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_escmenu_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_workshop_settings.cpp" />
+    <ClCompile Include="core\settings\skeeto_cfg_override_settings.cpp" />
+    <ClCompile Include="core\platform\skeeto_career.cpp" />
+    <ClCompile Include="core\platform\skeeto_workshop.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_services.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_layout_model.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_layout.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_sliders.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_shortcuts.cpp" />
+    <ClCompile Include="core\platform\skeeto_source_keys.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_slot_paint.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_home_view.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_home_paint.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_paint_frame.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_hub.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_config.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_battle_capture.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_dispatch.cpp" />
+    <ClCompile Include="core\ui_main\skeeto_mainui_widgets_pump.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_hud.cpp" />
+    <ClCompile Include="core\hud\team\skeeto_team_hud.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_map_hud.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_hud_nest_paint.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_world_notice.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_satellite_hud.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_satellite_hud_entity.cpp" />
+    <ClCompile Include="core\clientux\system\skeeto_spotlight.cpp" />
+    <ClCompile Include="core\navigation\skeeto_navigation.cpp" />
+    <ClCompile Include="core\settings\skeeto_navigation_settings.cpp" />
+    <ClCompile Include="core\navigation\skeeto_navigation\supply_radar\classic_hud_artwork.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_damage_kill_hud.cpp" />
+    <ClCompile Include="core\menu\pages\skeeto_damage_kill_hud_menu.cpp" />
+    <ClCompile Include="core\shared\skeeto_ui_text.cpp" />
+    <ClCompile Include="core\hud\world\skeeto_tank_rock_path.cpp" />
+    <ClCompile Include="core\settings\skeeto_tank_rock_path_settings.cpp" />
+    <ClCompile Include="core\bus\helpers\skeeto_owned_cvar.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_stock_hud_avatar.cpp" />
+    <ClCompile Include="core\hud\team\skeeto_team_hud_icons.cpp" />
+    <ClCompile Include="core\bus\commands\skeeto_kb_section_files.cpp" />
+    <ClCompile Include="core\clientux\combat\skeeto_style.cpp" />
+    <ClCompile Include="core\clientux\music\skeeto_last_music.cpp" />
+    <ClCompile Include="core\clientux\music\skeeto_safe_music.cpp" />
+    <ClCompile Include="core\hud\satellite\skeeto_elim_persist.cpp" />
+    <ClCompile Include="core\platform\skeeto_game_files.cpp" />
+    <ClCompile Include="core\clientux\loading\skeeto_fastload_game_pump.cpp" />
+    <ClCompile Include="core\clientux\loading\skeeto_load_chat.cpp" />
+    <ClCompile Include="core\clientux\listen\skeeto_listen_slots.cpp" />
+    <ClCompile Include="core\clientux\listen\skeeto_listen_smoker_gate.cpp" />
+    <ClCompile Include="core\hud\signal\skeeto_signal_art.cpp" />
+    <ClCompile Include="core\hud\signal\skeeto_signal_hud.cpp" />
+    <ClCompile Include="core\hud\ammo\skeeto_weapon_capacity.cpp" />
+    <ClCompile Include="core\view\skeeto_scene_view.cpp" />
+    <!-- skeeto-core-clcompile:end -->
+    <Resource Include="$(IntDir)skeeto_resources.res" />
+    <MenuSource Include="core\shared\skeeto_ui_en.inc;core\*.h;core\*.inc;core\menu\shell\*.h;core\menu\shell\*.inc;core\menu\pages\*.h;core\menu\pages\*.inl;core\hud\team\*.h;core\hud\world\*.h;core\hud\ammo\*.h;core\hud\satellite\*.h;core\clientux\combat\*.h;core\clientux\scan\*.h;core\clientux\listen\*.h;core\clientux\system\*.h;core\view\*.h;core\killfeed\*.h;core\killfeed\*.inl;core\tab\*.h;core\nativeui\*.h;core\ui_main\*.h;core\ui_esc\*.h;core\navigation\*.h;core\bus\*.h;core\bus\helpers\*.h;core\bus\commands\*.h;core\bus\skeeto_proxy.cpp;core\bus\skeeto_client_runtime.cpp"
+                Exclude="$(GeneratedVersion);$(GeneratedMenu);core\skeeto_version.generated.h;core\menu\shell\skeeto_menu_catalog.generated.inc" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="InvalidateGeneratedCoreFiles"
+          BeforeTargets="GenerateCoreVersion;GenerateCoreMenu">
+    <Delete Files="$(IntDir)version.stamp" Condition="!Exists('$(GeneratedVersion)')" />
+    <Delete Files="$(IntDir)menu.stamp" Condition="!Exists('$(GeneratedMenu)') Or !Exists('$(GeneratedUiIds)')" />
+  </Target>
+  <Target Name="GenerateCoreVersion" BeforeTargets="ClCompile"
+          Inputs="$(VersionSource);$(ToolsDir)\generate_skeeto_version.py"
+          Outputs="$(IntDir)version.stamp">
+    <Exec Command="python &quot;$(ToolsDir)\generate_skeeto_version.py&quot; &quot;$(VersionSource)&quot; &quot;$(GeneratedVersion)&quot;" />
+    <Touch Files="$(IntDir)version.stamp" AlwaysCreate="true" />
+  </Target>
+  <Target Name="GenerateCoreMenu" BeforeTargets="ClCompile"
+          Inputs="@(MenuSource);$(ToolsDir)\generate_menu_discovery.py;$(MSBuildProjectFullPath)"
+          Outputs="$(IntDir)menu.stamp">
+    <Exec Command="python &quot;$(ToolsDir)\generate_menu_discovery.py&quot;" />
+    <Touch Files="$(IntDir)menu.stamp" AlwaysCreate="true" />
+  </Target>
+  <Target Name="EmbedCacheHost" BeforeTargets="ComputeLinkInputsFromProject"
+          Inputs="$(EmbeddedHost);skeeto_resources.rc;$(MSBuildProjectFullPath)"
+          Outputs="$(IntDir)skeeto_resources.res">
+    <Exec Command="rc /nologo /fo &quot;$(IntDir)skeeto_resources.res&quot; &quot;$(MSBuildProjectDirectory)\skeeto_resources.rc&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+</Project>

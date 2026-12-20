@@ -1,0 +1,46 @@
+$ErrorActionPreference='Stop'
+$out=Join-Path $PSScriptRoot 'native-work\out'
+$core=Join-Path $out 'server-plus-f4-v020.dll'
+$query=Join-Path $out 'ServerPlusF4\ServerPlusF4Query.exe'
+$hash=(Get-FileHash -LiteralPath $core).Hash
+if($hash -ne [IO.File]::ReadAllText("$core.sha256").Trim()){throw 'Run the matching native Tests target before packaging.'}
+$stage=Join-Path $PSScriptRoot ('native-work\release-'+[guid]::NewGuid().ToString('N'))
+$package=Join-Path $stage 'package'
+$payload=Join-Path $package 'payload'
+$source=Join-Path $stage 'source'
+[void][IO.Directory]::CreateDirectory($payload)
+[void][IO.Directory]::CreateDirectory($source)
+Copy-Item -LiteralPath $core -Destination (Join-Path $payload 'ServerPlusF4Core.dll')
+Copy-Item -LiteralPath $query -Destination $payload
+$installer=Join-Path $PSScriptRoot 'installer'
+foreach($name in 'Install-F4.ps1','Install.cmd','Rollback.cmd','README.md'){
+    Copy-Item -LiteralPath (Join-Path $installer $name) -Destination $package
+}
+@{
+    version='0.20'
+    requiredSkeeto='2.3.1'
+    supportedCoreHashes=@(
+        'E5133BF326528F134F2DE12412A133FE06BE91C67D0904926864CDA891BAFB47',
+        'C3A1C96EE4029C94B0C201654CB1CDA5EFB8EE0DAE497B5E8F3AA06166C08AE0'
+    )
+    coreSha256=$hash
+    querySha256=(Get-FileHash -LiteralPath $query).Hash
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $package 'release.json') -Encoding utf8
+$upstream=Join-Path $PSScriptRoot 'native-work\upstream'
+Copy-Item -LiteralPath (Join-Path $upstream 'LICENSE') -Destination $package
+Copy-Item -LiteralPath (Join-Path $upstream 'README.md') -Destination (Join-Path $package 'UPSTREAM-NOTICE.md')
+$managed='Browser','Probe','Lists','MapCatalog','Details','Campaigns','CampaignLibrary','Covers','Refresh','Snapshot','BrowseTools','MenuWindow','NativeCapture','NativePreview','ServerRules','MissingReplies','FirstScreen','CoverCache'
+$native='GroupLevel','NativePaths','NativeFavorites','NativeInput','NativePanel','NativePreview','NativeSnapshot','PreviewPaint'
+$files=@($managed | ForEach-Object {"$_.cs"})
+$files+=@($native | ForEach-Object {"$_.h"})
+$files+=@('NativeOfflineTest.cpp','NativePanelTest.cpp','Build.ps1','BuildNative.ps1','Pack-F4.ps1','BUILD-F4.md','installer')
+foreach($name in $files){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $source -Recurse}
+$upstreamCopy=Join-Path $source 'native-work\upstream'
+[void][IO.Directory]::CreateDirectory($upstreamCopy)
+foreach($name in 'README.md','VERSION.txt','LICENSE'){Copy-Item -LiteralPath (Join-Path $upstream $name) -Destination $upstreamCopy}
+& robocopy.exe (Join-Path $upstream 'src') (Join-Path $upstreamCopy 'src') /E /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /XD obj /XF *.exe *.dll *.bin *.cfg
+if($LASTEXITCODE -ge 8){throw 'Could not prepare the corresponding source archive.'}
+Compress-Archive -Path (Join-Path $source '*') -DestinationPath (Join-Path $package 'Source.zip')
+$archive=Join-Path $out 'ServerPlus-F4-v0.20-Setup.zip'
+Compress-Archive -Path (Join-Path $package '*') -DestinationPath $archive -Force
+Get-FileHash -LiteralPath $archive | Format-List Hash,Path

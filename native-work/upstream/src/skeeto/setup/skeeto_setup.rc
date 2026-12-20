@@ -1,0 +1,3 @@
+#include "skeeto_setup_resources.h"
+
+IDI_SKEETO_SETUP ICON "skeeto_setup.ico"
