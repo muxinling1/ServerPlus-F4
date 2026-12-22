@@ -13,7 +13,7 @@ $source=Join-Path $stage 'source'
 Copy-Item -LiteralPath $core -Destination (Join-Path $payload 'ServerPlusF4Core.dll')
 Copy-Item -LiteralPath $query -Destination $payload
 $installer=Join-Path $PSScriptRoot 'installer'
-foreach($name in 'Install-F4.ps1','Install.cmd','Rollback.cmd','README.md'){
+foreach($name in 'Install.cmd','Rollback.cmd','README.md'){
     Copy-Item -LiteralPath (Join-Path $installer $name) -Destination $package
 }
 @{
@@ -28,6 +28,12 @@ foreach($name in 'Install-F4.ps1','Install.cmd','Rollback.cmd','README.md'){
     coreSha256=$hash
     querySha256=(Get-FileHash -LiteralPath $query).Hash
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $package 'release.json') -Encoding utf8
+$manifestHash=(Get-FileHash -LiteralPath (Join-Path $package 'release.json')).Hash
+$manifestSource=Join-Path $stage 'PackageManifest.cs'
+[IO.File]::WriteAllText($manifestSource,'internal static class PackageManifest { internal const string Sha256 = "'+$manifestHash+'"; }')
+$installerExe=Join-Path $package 'Install-F4.exe'
+& "$env:windir\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:exe /platform:anycpu /reference:System.Runtime.Serialization.dll "/out:$installerExe" (Join-Path $installer 'Install-F4.cs') $manifestSource
+if($LASTEXITCODE){throw 'Could not build the Windows installer.'}
 $upstream=Join-Path $PSScriptRoot 'native-work\upstream'
 Copy-Item -LiteralPath (Join-Path $upstream 'LICENSE') -Destination $package
 Copy-Item -LiteralPath (Join-Path $upstream 'README.md') -Destination (Join-Path $package 'UPSTREAM-NOTICE.md')
@@ -43,6 +49,6 @@ foreach($name in 'README.md','VERSION.txt','LICENSE'){Copy-Item -LiteralPath (Jo
 & robocopy.exe (Join-Path $upstream 'src') (Join-Path $upstreamCopy 'src') /E /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /XD obj /XF *.exe *.dll *.bin *.cfg
 if($LASTEXITCODE -ge 8){throw 'Could not prepare the corresponding source archive.'}
 Compress-Archive -Path (Join-Path $source '*') -DestinationPath (Join-Path $package 'Source.zip')
-$archive=Join-Path $out 'ServerPlus-F4-v0.21-Setup.zip'
+$archive=Join-Path $out 'ServerPlus-F4-v0.21-Setup-r2.zip'
 Compress-Archive -Path (Join-Path $package '*') -DestinationPath $archive -Force
 Get-FileHash -LiteralPath $archive | Format-List Hash,Path

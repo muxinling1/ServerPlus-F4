@@ -1,3 +1,5 @@
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Install-F4.ps1" -Mode Rollback %*
-pause
+"%~dp0Install-F4.exe" -Mode Rollback %*
+set "installResult=%errorlevel%"
+if "%~1"=="" pause
+exit /b %installResult%

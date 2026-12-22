@@ -13,13 +13,13 @@
 ## 安装
 
 1. 登录 Steam，确认已安装《求生之路 2》和 Skeeto 2.3.1，然后正常退出游戏。
-2. 从 [V0.21 Release](../../releases/tag/v0.21) 下载 `ServerPlus-F4-v0.21-Setup.zip`，完整解压后运行 `Install.cmd`。可以从 V0.20 便携版直接升级。
+2. 从 [V0.21 安装修复版](../../releases/tag/v0.21-r2) 下载 `ServerPlus-F4-v0.21-Setup-r2.zip`，完整解压后运行 `Install.cmd`。可以从 V0.20 便携版直接升级。
 3. 安装器会检查核心版本、备份当前核心，然后安装修改版 `skeeto.dll` 和查询后台。启动游戏后从 F4 进入。
 
 安装器找不到唯一的游戏目录时，可在解压目录中运行以下命令，将示例路径换成自己的游戏目录。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Install-F4.ps1 -Mode Install -GameRoot 'E:\SteamLibrary\steamapps\common\Left 4 Dead 2'
+.\Install-F4.exe -Mode Install -GameRoot 'E:\SteamLibrary\steamapps\common\Left 4 Dead 2'
 ```
 
 收藏、缓存和刷新设置位于游戏目录的 `ServerPlusF4\data`。新安装会创建独立数据目录，开发版收藏不会自动迁移。

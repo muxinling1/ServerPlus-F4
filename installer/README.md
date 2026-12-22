@@ -8,7 +8,7 @@
 2. 双击 `Install.cmd`。可以从 V0.20 便携版直接升级。安装器会从 Steam 库查找游戏目录。存在多个安装目录或自动检测失败时，在已经解压的目录里运行下列命令，并将路径换成自己的游戏目录。
 
    ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Install-F4.ps1 -Mode Install -GameRoot 'E:\SteamLibrary\steamapps\common\Left 4 Dead 2'
+   .\Install-F4.exe -Mode Install -GameRoot 'E:\SteamLibrary\steamapps\common\Left 4 Dead 2'
    ```
 
 3. 启动 Steam 与游戏，进入 **F4 → 服务器游玩记录 → 增强服务器列表**。需要 Steam 登录并加入有组服的 Steam 组。
@@ -17,7 +17,7 @@
 
 ## 回滚
 
-正常退出游戏与查询助手，双击 `Rollback.cmd`。也可运行同一 PowerShell 命令，改为 `-Mode Rollback`。回滚会校验当前核心和备份，然后恢复安装前的核心。回滚保留缓存、收藏及备份。如果其他更新已经替换了核心，安装器会停止并提示。
+正常退出游戏与查询助手，双击 `Rollback.cmd`。也可运行同一命令，改为 `-Mode Rollback`。回滚会校验当前核心和备份，然后恢复安装前的核心。回滚保留缓存、收藏及备份。如果其他更新已经替换了核心，安装器会停止并提示。
 
 ## 自测
 
