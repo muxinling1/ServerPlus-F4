@@ -1,4 +1,4 @@
-# Server Plus F4 V0.20
+# Server Plus F4 V0.21
 
 《求生之路 2》的 F4 增强服务器列表。从游戏内 **F4 → 服务器游玩记录 → 增强服务器列表** 打开。安装包面向已安装 Skeeto 2.3.1 的 Windows 玩家，采用集成增强列表的修改版核心及配套查询后台。增强列表和 Skeeto 插件平台中的独立插件是两个入口。
 
@@ -6,13 +6,14 @@
 
 - 浏览当前 Steam 账号所属组的服务器，查看服务器名称、模式、地图、人数和延迟。
 - 搜索和筛选、收藏、手动或自动刷新、翻页及地图详情。
+- 右侧地图预览在中文名称下方显示英文战役及章节名，例如 `Dark Carnival - Highway`。有已知英文名称的第三方战役也会显示。
 - 点击「人数」或「延迟」排序，右键点击带箭头的按钮恢复默认顺序。
 - 加入前检查服务器响应。刷新期间点「加入服务器」需在刷新完成后再次确认。
 
 ## 安装
 
 1. 登录 Steam，确认已安装《求生之路 2》和 Skeeto 2.3.1，然后正常退出游戏。
-2. 从 [V0.20 Release](../../releases/tag/v0.20) 下载 `ServerPlus-F4-v0.20-Setup.zip`，完整解压后运行 `Install.cmd`。
+2. 从 [V0.21 Release](../../releases/tag/v0.21) 下载 `ServerPlus-F4-v0.21-Setup.zip`，完整解压后运行 `Install.cmd`。可以从 V0.20 便携版直接升级。
 3. 安装器会检查核心版本、备份当前核心，然后安装修改版 `skeeto.dll` 和查询后台。启动游戏后从 F4 进入。
 
 安装器找不到唯一的游戏目录时，可在解压目录中运行以下命令，将示例路径换成自己的游戏目录。
@@ -29,6 +30,6 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Install-F4.ps1 -
 
 ## 测试与构建
 
-安装包已通过真实 Steam 名单、缓存接续，以及副本中的中文路径安装、重复安装、回滚和不匹配核心拒绝测试。便携安装包仍待游戏内实机验收。构建方法见 [BUILD-F4.md](BUILD-F4.md)。
+构建与测试方法见 [BUILD-F4.md](BUILD-F4.md)。
 
 本项目基于 Skeeto 2.3.1，作为 Server Plus 修改版发布。上游版权说明见 [UPSTREAM-NOTICE.md](UPSTREAM-NOTICE.md)，许可证见 [LICENSE](LICENSE)。Release 附带对应的源码归档。

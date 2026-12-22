@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 $out=Join-Path $PSScriptRoot 'native-work\out'
-$core=Join-Path $out 'server-plus-f4-v020.dll'
-$query=Join-Path $out 'ServerPlusF4\ServerPlusF4Query.exe'
+$core=Join-Path $out 'server-plus-f4-v021.dll'
+$query=Join-Path $out 'ServerPlusF4\ServerPlusF4Query21.exe'
 $hash=(Get-FileHash -LiteralPath $core).Hash
 if($hash -ne [IO.File]::ReadAllText("$core.sha256").Trim()){throw 'Run the matching native Tests target before packaging.'}
 $stage=Join-Path $PSScriptRoot ('native-work\release-'+[guid]::NewGuid().ToString('N'))
@@ -17,11 +17,13 @@ foreach($name in 'Install-F4.ps1','Install.cmd','Rollback.cmd','README.md'){
     Copy-Item -LiteralPath (Join-Path $installer $name) -Destination $package
 }
 @{
-    version='0.20'
+    version='0.21'
     requiredSkeeto='2.3.1'
     supportedCoreHashes=@(
         'E5133BF326528F134F2DE12412A133FE06BE91C67D0904926864CDA891BAFB47',
-        'C3A1C96EE4029C94B0C201654CB1CDA5EFB8EE0DAE497B5E8F3AA06166C08AE0'
+        'C3A1C96EE4029C94B0C201654CB1CDA5EFB8EE0DAE497B5E8F3AA06166C08AE0',
+        'B7F752E41EDE810A57CF676211792743E487363C380B967E0C89ADE70ACF7C2D',
+        '1213A2A51264687897CB085ECEE6FEEA828A0DB2E65CCAF0205F54826BECC11C'
     )
     coreSha256=$hash
     querySha256=(Get-FileHash -LiteralPath $query).Hash
@@ -41,6 +43,6 @@ foreach($name in 'README.md','VERSION.txt','LICENSE'){Copy-Item -LiteralPath (Jo
 & robocopy.exe (Join-Path $upstream 'src') (Join-Path $upstreamCopy 'src') /E /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /XD obj /XF *.exe *.dll *.bin *.cfg
 if($LASTEXITCODE -ge 8){throw 'Could not prepare the corresponding source archive.'}
 Compress-Archive -Path (Join-Path $source '*') -DestinationPath (Join-Path $package 'Source.zip')
-$archive=Join-Path $out 'ServerPlus-F4-v0.20-Setup.zip'
+$archive=Join-Path $out 'ServerPlus-F4-v0.21-Setup.zip'
 Compress-Archive -Path (Join-Path $package '*') -DestinationPath $archive -Force
 Get-FileHash -LiteralPath $archive | Format-List Hash,Path

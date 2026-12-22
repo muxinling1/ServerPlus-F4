@@ -1,11 +1,11 @@
-# Server Plus F4 V0.20 安装包
+# Server Plus F4 V0.21 安装包
 
 适用于 Windows 上的《求生之路 2》和已安装的 Skeeto 2.3.1。安装器按核心文件哈希判定兼容性。此包是 Server Plus 的修改版核心安装包，与 Skeeto 官方发布和独立插件分开。
 
 ## 安装
 
 1. 完整解压 ZIP。正常退出游戏和查询助手。
-2. 双击 `Install.cmd`。安装器会从 Steam 库查找游戏目录。存在多个安装目录或自动检测失败时，在已经解压的目录里运行下列命令，并将路径换成自己的游戏目录。
+2. 双击 `Install.cmd`。可以从 V0.20 便携版直接升级。安装器会从 Steam 库查找游戏目录。存在多个安装目录或自动检测失败时，在已经解压的目录里运行下列命令，并将路径换成自己的游戏目录。
 
    ```powershell
    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Install-F4.ps1 -Mode Install -GameRoot 'E:\SteamLibrary\steamapps\common\Left 4 Dead 2'
@@ -21,6 +21,6 @@
 
 ## 自测
 
-打开名单，核对首次加载、刷新、地图详情、人数与延迟排序、右键清除排序。点击加入会发起真实连接。测试刷新确认时，可以在出现「确认加入」后停止。
+打开名单，选中「黑色狂欢节 · 高速公路」，检查「高速公路」下一行是否显示 `Dark Carnival - Highway`。
 
 构建源码见随包的 `Source.zip`。上游版权说明与 GPL-3.0 文本见 `UPSTREAM-NOTICE.md` 和 `LICENSE`。安装包不包含 Steam、游戏资源包或其他玩家的数据。

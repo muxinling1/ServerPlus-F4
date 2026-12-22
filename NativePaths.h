@@ -29,7 +29,7 @@ inline bool initServerPlusPaths(){
 #endif
     wchar_t home[1024]{},data[1024]{};
     if(swprintf_s(home,L"%sServerPlusF4",root)<0 || swprintf_s(data,L"%s\\data",home)<0 ||
-       swprintf_s(serverPlusHelper,L"%s\\ServerPlusF4Query.exe",home)<0 ||
+       swprintf_s(serverPlusHelper,L"%s\\ServerPlusF4Query21.exe",home)<0 ||
        swprintf_s(serverPlusFile,L"%s\\servers-v017.snapshot",data)<0 ||
        swprintf_s(serverPlusStars,L"%s\\favorites.cache",data)<0 ||
        swprintf_s(serverPlusInterval,L"%s\\refresh-seconds.cfg",data)<0)return false;

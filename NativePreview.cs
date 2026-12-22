@@ -14,6 +14,7 @@ internal static partial class Probe {
         readonly string prefix;
         readonly CoverCache cache=new CoverCache(48);
         const int Pixels=256*128*4, Size=1024+Pixels;
+        const int EnglishCapacityOffset=1016, EnglishChars=128;
         volatile bool directoryFinished;
         readonly Semaphore network=new Semaphore(2,2);
         internal volatile bool Visible;
@@ -76,13 +77,19 @@ internal static partial class Probe {
                 view.Write(128,0);Thread.MemoryBarrier();
                 view.WriteArray(132,b,0,b.Length);
                 if(pixels!=null)view.WriteArray(1024,pixels,0,Pixels);
+                if(view.Capacity>=Size+EnglishChars*2){
+                    data.SetLength(0);
+                    FixedText(writer,map.EnglishName,EnglishChars);
+                    b=data.ToArray();
+                    view.WriteArray(Size,b,0,b.Length);
+                }
                 Thread.MemoryBarrier();view.Write(128,seq);
             }
         }
         void Loop(){
             try{
                 using(var mm=MemoryMappedFile.OpenExisting(prefix+"preview"))
-                using(var view=mm.CreateViewAccessor(0,Size)){
+                using(var view=mm.CreateViewAccessor(0,PreviewSize(mm))){
                     int last=0;bool wasOnline=false;
                     while(!Stopping){
                         Thread.Sleep(90);
@@ -126,6 +133,10 @@ internal static partial class Probe {
                     }
                 }
             }catch(Exception){Visible=false;}
+        }
+        static int PreviewSize(MemoryMappedFile mapping){
+            using(var header=mapping.CreateViewAccessor(0,1024))
+                return header.ReadUInt32(EnglishCapacityOffset)==EnglishChars?Size+EnglishChars*2:Size;
         }
     }
 }

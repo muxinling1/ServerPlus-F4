@@ -328,10 +328,15 @@ int main(){
     wcscpy_s(row.name,L"Selected");wcscpy_s(row.map,L"Repeated map");wcscpy_s(row.raw,L"c1m1_hotel");
     wcscpy_s(preview.current,row.raw);auto& info=preview.info;
     wcscpy_s(info.title,L"死亡中心");wcscpy_s(info.source,L"游戏自带");wcscpy_s(info.installed,L"游戏自带");
+    wcscpy_s(info.chapter,L"旅馆");
+    wcscpy_s(preview.englishName,L"Dead Center - Hotel");
     int official=0,installed=0,link=0,whiteForest=0,authors=0,missingFields=0;
+    int englishLines=0;
     auto render=[&](){
         auto button=[&](int,int,int,int id,const wchar_t*){if(id==addonId)link++;};
-        auto text=[&](int x,int,const wchar_t* s,int){
+        auto text=[&](int x,int y,const wchar_t* s,int){
+            if(x==736 && !wcscmp(s,L"旅馆"))assert(y==330);
+            if(x==736 && !wcscmp(s,L"Dead Center - Hotel")){assert(y==354);++englishLines;}
             if(x==736 && !wcscmp(s,L"白森林 [2/4]"))whiteForest++;
             if(wcsstr(s,L"Valve"))authors++;
             if(wcsstr(s,L"未提供") || wcsstr(s,L"未找到对应附件") || wcsstr(s,L"安装状态未知") || wcsstr(s,L"暂无可核对的链接"))missingFields++;
@@ -342,16 +347,16 @@ int main(){
         test.draw(0,0,[](int n){return n;},button,text,[](int,int,int,int){return true;});
     };
     wcscpy_s(info.author,L"Valve");
-    render();assert(authors==1 && official==1 && !link && !wcsstr(test.detail,row.map) && wcsstr(test.detail,row.name));
+    render();assert(englishLines==1 && authors==1 && official==1 && !link && !wcsstr(test.detail,row.map) && wcsstr(test.detail,row.name));
     wcscpy_s(info.source,L"Steam 创意工坊");wcscpy_s(info.installed,L"本地已找到地图");
     wcscpy_s(info.url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=6691");
     render();assert(installed==1 && link==1);
-    info={};wcscpy_s(row.raw,L"白森林 [2/4]");wcscpy_s(row.map,row.raw);
-    wcscpy_s(preview.current,row.raw);wcscpy_s(info.title,row.raw);
+    wcscpy_s(row.raw,L"白森林 [2/4]");wcscpy_s(row.map,row.raw);
+    preview.select(row.raw);wcscpy_s(info.title,row.raw);
     wcscpy_s(info.author,L"未提供");wcscpy_s(info.source,L"未找到对应附件");
     wcscpy_s(info.installed,L"安装状态未知");
-    render();assert(whiteForest==1 && link==1 && missingFields==4);
-    preview.info={};preview.current[0]=0;
+    render();assert(englishLines==2 && whiteForest==1 && link==1 && missingFields==4);
+    preview.info={};preview.current[0]=preview.englishName[0]=0;
     puts("PASS: White Forest title once, missing metadata retained");
     puts("PASS: all eight filter combinations, reset, official map, addon link and footer");
     panel.stars.count=0;panel.ordered=0;panel.rebuild();

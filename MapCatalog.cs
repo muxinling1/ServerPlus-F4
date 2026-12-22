@@ -6,6 +6,7 @@ using System.Collections.Generic;
 
 internal sealed class MapInfo {
     public string MapCode="", Title, Chapter="", Author="", Source="", Url="", Cover="", Code="";
+    public string EnglishName="";
     public string Label { get { return Title+(Chapter==""?"":" · "+Chapter); } }
 }
 internal sealed partial class MapCatalog {
@@ -20,6 +21,8 @@ internal sealed partial class MapCatalog {
     }
     readonly Dictionary<string,MapInfo> maps=new Dictionary<string,MapInfo>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string,string> words=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string,string> englishWords=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string,KeyValuePair<string,string>> officialNames=new Dictionary<string,KeyValuePair<string,string>>(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> ambiguous=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string,MapInfo> numbered=new Dictionary<string,MapInfo>(StringComparer.OrdinalIgnoreCase);
     public int OfficialCount, LocalCount, Skipped;
@@ -30,9 +33,17 @@ internal sealed partial class MapCatalog {
         ReadPack(Path.Combine(root,"pak01_dir.vpk"),true);
         foreach(string dlc in new[]{"left4dead2_dlc1","left4dead2_dlc2","left4dead2_dlc3"})
             ReadPack(Path.Combine(game,dlc,"pak01_dir.vpk"),true);
-        try { Localize(File.ReadAllText(Path.Combine(game,@"update\resource\l4d360ui_tu_schinese.txt"))); }
+        try { Localize(File.ReadAllText(Path.Combine(game,@"update\resource\l4d360ui_tu_schinese.txt")),words); }
         catch(IOException){ Skipped++; }
         ReadPack(Path.Combine(game,@"update\pak01_dir.vpk"),true);
+        try { Localize(File.ReadAllText(Path.Combine(game,@"update\resource\l4d360ui_tu_english.txt")),englishWords); }
+        catch(IOException){}
+        foreach(var entry in officialNames){
+            string title=Translate(entry.Value.Key,englishWords);
+            string chapter=ChapterName(Translate(entry.Value.Value,englishWords));
+            maps[entry.Key].EnglishName=title==""?chapter:chapter=="" || String.Equals(title,chapter,StringComparison.OrdinalIgnoreCase)?title:title+" - "+chapter;
+        }
+        officialNames.Clear();
         foreach(string dir in new[]{Path.Combine(root,"addons"),Path.Combine(root,@"addons\workshop")}){
             if(!Directory.Exists(dir))continue;
             try {foreach(string file in Directory.GetFiles(dir,"*.vpk"))ReadPack(file,false);}
@@ -51,17 +62,18 @@ internal sealed partial class MapCatalog {
             if(m.Chapter!="")numbered[m.Title+"["+m.Chapter+"]"]=m;
         }
     }
-    void Localize(string text){
+    static void Localize(string text,Dictionary<string,string> locale){
         foreach(Match m in Regex.Matches(text,"\"(L4D360UI_(?:CampaignName|LevelName_COOP)_C[0-9M]+)\"\\s*\"([^\"]+)\"",RegexOptions.IgnoreCase))
-            words["#"+m.Groups[1].Value]=m.Groups[2].Value;
+            locale["#"+m.Groups[1].Value]=m.Groups[2].Value;
     }
     static string Field(string text,string key){
         return Regex.Match(text,"\""+key+"\"\\s*\"([^\"\\r\\n]*)\"",RegexOptions.IgnoreCase).Groups[1].Value.Trim();
     }
-    string Translate(string key){
+    static string Translate(string key,Dictionary<string,string> locale){
         string value;
-        return words.TryGetValue(key,out value)?value:(key.StartsWith("#")?"":key);
+        return locale.TryGetValue(key,out value)?value:(key.StartsWith("#")?"":key);
     }
+    static string ChapterName(string name){return Regex.Replace(name,@"^\d+\s*[:：]\s*","");}
     static string SafeUrl(string url){
         Match m=Regex.Match(url,@"^https?://steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/?\?id=([0-9]{1,20})$",RegexOptions.IgnoreCase);
         if(m.Success)return "https://steamcommunity.com/sharedfiles/filedetails/?id="+m.Groups[1].Value;
@@ -70,14 +82,14 @@ internal sealed partial class MapCatalog {
     }
     void Mission(string text,bool official){
         text=Regex.Replace(text,@"(?m)^[ \t]*//[^\r\n]*","");
-        string title=Translate(Field(text,"DisplayTitle")),author=Field(text,"Author");
+        string titleKey=Field(text,"DisplayTitle"),title=Translate(titleKey,words),author=Field(text,"Author");
         if(title=="")return;
         string url=official?"":SafeUrl(Field(text,"Website"));
         var visited=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(Match block in Regex.Matches(text,@"\{([^{}]+)\}")){
             string body=block.Groups[1].Value, code=Field(body,"Map");
             if(code=="" || !visited.Add(code))continue;
-            string chapter=Regex.Replace(Translate(Field(body,"DisplayName")),@"^\d+\s*[:：]\s*","");
+            string chapterKey=Field(body,"DisplayName"),chapter=ChapterName(Translate(chapterKey,words));
             MapInfo old;
             if(!official && maps.TryGetValue(code,out old)){
                 if(old.Source=="游戏自带")continue;
@@ -87,6 +99,7 @@ internal sealed partial class MapCatalog {
             string image=Regex.Replace(Field(body,"Image"),@"^maps[\\/]","",RegexOptions.IgnoreCase);
             maps[code]=new MapInfo{MapCode=code,Title=title,Chapter=chapter,Author=author,Url=url,Code=image==""?code:image,
                 Source=official?"游戏自带":url==""?"本地 VPK · 未提供可用链接":url.Contains("steamcommunity")?"Steam 创意工坊":"GameMaps"};
+            if(official)officialNames[code]=new KeyValuePair<string,string>(titleKey,chapterKey);
         }
     }
     public MapInfo Lookup(string raw){
@@ -100,7 +113,7 @@ internal sealed partial class MapCatalog {
         if(maps.TryGetValue(code,out info))return info;
         // The 32-byte Steam map field can hold only 31 UTF-8 bytes before its terminator.
         if(code=="异世界之旅 mysterious worl" || Regex.IsMatch(code,@"^(异世界之旅( mysterious world tour)?|mysterious world tour)(\s*\[\d+/\d+\])?$",RegexOptions.IgnoreCase))
-            return new MapInfo{Title="异世界之旅",Author="牛肉面、烈锋",Source="创意工坊 · 按标题匹配",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=2627011708"};
+            return new MapInfo{Title="异世界之旅",EnglishName="Mysterious World Tour",Author="牛肉面、烈锋",Source="创意工坊 · 按标题匹配",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=2627011708"};
         if(!code.StartsWith("@") && remote.TryGetValue(code,out info))return info;
         if(progress.EndsWith("]") && remote.TryGetValue("@chapter:"+progress,out info)){
             if(ambiguous.Contains(info.MapCode))return new MapInfo{Title=code,Source="本地多个附件重名，来源待确认"};
@@ -133,9 +146,9 @@ internal sealed partial class MapCatalog {
                         if(tree.ReadUInt16()!=65535)throw new InvalidDataException();
                         string path=(dir+"/"+name+"."+ext).ToLowerInvariant();
                         if(path.StartsWith("maps/") && path.EndsWith(".bsp"))installed.Add(name);
-                        bool locale=official && path=="resource/l4d360ui_schinese.txt";
+                        var locale=!official?null:path=="resource/l4d360ui_schinese.txt"?words:path=="resource/l4d360ui_english.txt"?englishWords:null;
                         bool cover=path.StartsWith("materials/vgui/maps/") && path.EndsWith(".vtf") && length<=524288;
-                        if(!cover && !locale && !(official?Regex.IsMatch(path,@"^missions/campaign\d+\.txt$"):dir.Equals("missions",StringComparison.OrdinalIgnoreCase)&&ext.Equals("txt",StringComparison.OrdinalIgnoreCase))){
+                        if(!cover && locale==null && !(official?Regex.IsMatch(path,@"^missions/campaign\d+\.txt$"):dir.Equals("missions",StringComparison.OrdinalIgnoreCase)&&ext.Equals("txt",StringComparison.OrdinalIgnoreCase))){
                             tree.BaseStream.Position+=pre;continue;
                         }
                         if(length>2097152)throw new InvalidDataException();
@@ -153,7 +166,7 @@ internal sealed partial class MapCatalog {
                             continue;
                         }
                         using(var reader=new StreamReader(new MemoryStream(bytes),Encoding.UTF8,true)){
-                            if(locale)Localize(reader.ReadToEnd());else Mission(reader.ReadToEnd(),official);
+                            if(locale!=null)Localize(reader.ReadToEnd(),locale);else Mission(reader.ReadToEnd(),official);
                         }
                     }
                 }

@@ -1,6 +1,6 @@
 param()
 $ErrorActionPreference='Stop'
-$output=Join-Path $PSScriptRoot "native-work\out\ServerPlusF4\ServerPlusF4Query.exe"
+$output=Join-Path $PSScriptRoot "native-work\out\ServerPlusF4\ServerPlusF4Query21.exe"
 [void][IO.Directory]::CreateDirectory((Split-Path -Parent $output))
 Push-Location -LiteralPath $PSScriptRoot
 try {

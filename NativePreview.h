@@ -16,10 +16,13 @@ struct PreviewMemory {
     volatile LONG ruleRequest,ip,port,ruleReply,mode,difficulty;
     volatile LONG response;
     PreviewInfo info;
-    BYTE reserved[8];
+    ULONG englishCapacity;
+    BYTE reserved[4];
     BYTE rgba[256*128*4];
+    wchar_t englishName[128];
 };
-static_assert(offsetof(PreviewMemory,response)==128 && offsetof(PreviewMemory,rgba)==1024,"preview IPC layout");
+static_assert(offsetof(PreviewMemory,response)==128 && offsetof(PreviewMemory,englishCapacity)==1016 &&
+    offsetof(PreviewMemory,rgba)==1024 && offsetof(PreviewMemory,englishName)==1024+256*128*4,"preview IPC layout");
 inline bool validLink(const wchar_t* url){
     if(!wcscmp(url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=2822676401&l=english"))return true;
     const wchar_t* prefixes[]={L"https://steamcommunity.com/sharedfiles/filedetails/?id=",L"https://www.gamemaps.com/details/"};
@@ -37,6 +40,7 @@ struct Preview {
     LONG token=0;
     wchar_t current[48]{};
     PreviewInfo info{};
+    wchar_t englishName[128]{};
     BYTE pixels[256*128*4]{};
     bool shown=false;
     DWORD since=0;
@@ -51,6 +55,7 @@ struct Preview {
         if(!view){CloseHandle(file);file=nullptr;return;}
         InterlockedExchange(&view->request,0);
         InterlockedExchange(&view->response,0);
+        view->englishCapacity=128;
         mapped.store(view);
     }
     void stop(){
@@ -61,7 +66,7 @@ struct Preview {
     bool select(const wchar_t* code){
         bool changed=wcscmp(current,code)!=0;
         if(changed){
-            wcscpy_s(current,code);info={};shown=false;since=GetTickCount();++serial;
+            wcscpy_s(current,code);info={};englishName[0]=0;shown=false;since=GetTickCount();++serial;
             token=token==LONG_MAX?1:token+1;
         }
         auto view=mapped.load();
@@ -75,13 +80,16 @@ struct Preview {
         if(!*code || view->response!=token || shown)return changed;
         MemoryBarrier();
         PreviewInfo next=view->info;
+        wchar_t nextEnglish[128];
+        memcpy(nextEnglish,view->englishName,sizeof(nextEnglish));
+        nextEnglish[127]=0;
         if(next.state==2)memcpy(pixels,view->rgba,sizeof(pixels));
         MemoryBarrier();
         if(view->response!=token || next.state<0 || next.state>2)return changed;
         next.title[95]=next.chapter[79]=next.author[79]=next.source[55]=next.installed[47]=next.url[79]=0;
         if(!validLink(next.url))next.url[0]=0;
-        if(memcmp(&next,&info,sizeof(info))!=0){
-            info=next;shown=info.state==2;++serial;return true;
+        if(memcmp(&next,&info,sizeof(info))!=0 || wcscmp(nextEnglish,englishName)){
+            info=next;wcscpy_s(englishName,nextEnglish);shown=info.state==2;++serial;return true;
         }
         return changed;
     }

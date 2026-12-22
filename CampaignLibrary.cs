@@ -89,7 +89,10 @@ internal sealed partial class MapCatalog {
         string cover=online!=null && online.Url==book.Url?online.Cover:"";
         if(cover=="")cover=PreviewFor(book.Url);
         if(normalized.EndsWith("]") && Regex.IsMatch(raw,@"[\u4e00-\u9fff]"))title=raw;
+        string english=same && Regex.IsMatch(book.Names[0],@"[\u4e00-\u9fff]")
+            ?Array.Find(book.Names,name=>Regex.IsMatch(name,@"^[\x20-\x7e]+$") && Regex.IsMatch(name,@"[A-Za-z]")):null;
         return new MapInfo{Title=title,MapCode=id,
+            EnglishName=english??"",
             Chapter=local==null?"":local.Chapter,
             Author=local!=null && local.Author!=""?local.Author:same?book.Author:"",
             Url=linked?local.Url:book.Url,Source=linked?local.Source:book.Source,

@@ -58,7 +58,7 @@ try{
         if($LASTEXITCODE){throw 'Panel checks failed'}
         & "$out\panel_test.exe" --warm
         if($LASTEXITCODE){throw 'Warm-start checks failed'}
-        $candidate="$out\server-plus-f4-v020.dll"
+        $candidate="$out\server-plus-f4-v021.dll"
         if((Get-Item $candidate).LastWriteTimeUtc -lt (Get-Item "$PSScriptRoot\NativePanel.h").LastWriteTimeUtc){throw 'Rebuild Hub before tests'}
         [IO.File]::WriteAllText("$candidate.sha256",(Get-FileHash $candidate).Hash)
         return
@@ -70,7 +70,7 @@ try{
         Invoke-NativeStep $cl ($flags+@("/Fo$obj\")+$files) 'compile.log'
     }else{
         if(!(Test-Path "$out\baseline.dll")){throw 'Build Core first'}
-        $name='server-plus-f4-v020'
+        $name='server-plus-f4-v021'
         $hub=Get-Content core\ui_main\skeeto_mainui_hub.cpp -Raw -Encoding utf8
         $edits=[ordered]@{
             'bool MainUiHubDispatch(int action){'='#include "NativeInput.h"'+[char]10+'#include "PreviewPaint.h"'+[char]10+'static ServerPlus::Panel plusPanel; static ServerPlus::Input plusInput;'+[char]10+'bool MainUiHubDispatch(int action){ if(plusInput.action(plusPanel,g_mainUiPanel,action,g_mainUiMouseMode)){if(plusPanel.joinPressed || plusPanel.doubleJoin){char cmd[64]{};if(plusPanel.connectCommand(cmd)){plusPanel.active=false;plusPanel.clearSelection();plusInput.close();MainUiRestore();EngClientCmdUnrestricted(cmd);}}++g_mainUiTextRevision;return true;}'

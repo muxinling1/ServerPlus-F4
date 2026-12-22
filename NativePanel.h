@@ -449,15 +449,20 @@ struct Panel {
             const wchar_t* title=valid?m.title:r.map;
             const wchar_t* chapter=valid && *m.chapter?m.chapter:r.raw;
             label(736,306,268,title);
-            if(*chapter && _wcsicmp(title,chapter))label(736,330,268,chapter);
-            label(736,354,268,activity);
+            const bool hasChapter=*chapter && _wcsicmp(title,chapter);
+            if(hasChapter)label(736,330,268,chapter);
+            const auto english=preview.englishName;
+            const bool hasEnglish=valid && *english && _wcsicmp(title,english) && _wcsicmp(chapter,english);
+            if(hasEnglish)label(736,hasChapter?354:330,268,english);
+            const int shift=hasEnglish && hasChapter?24:0;
+            label(736,354+shift,268,activity);
             swprintf_s(creator,L"制作  %s",valid?m.author:L"—");
             swprintf_s(origin,L"来源  %s",valid?m.source:L"—");
-            label(736,378,268,creator);label(736,402,268,origin);
+            label(736,378+shift,268,creator);label(736,402+shift,268,origin);
             bool official=valid && !wcscmp(m.installed,L"游戏自带");
-            if(!official)label(736,426,268,valid?m.installed:L"等待本地检查");
-            if(valid && validLink(m.url))btn(736,454,268,addonId,wcsstr(m.url,L"gamemaps.com")?L"查看 GameMaps 附件":wcsstr(m.url,L"&l=english")?L"查看社区分包目录":L"查看创意工坊附件");
-            else if(valid && !official)label(736,462,268,L"暂无可核对的链接");
+            if(!official)label(736,426+shift,268,valid?m.installed:L"等待本地检查");
+            if(valid && validLink(m.url))btn(736,hasEnglish && hasChapter?474:454,268,addonId,wcsstr(m.url,L"gamemaps.com")?L"查看 GameMaps 附件":wcsstr(m.url,L"&l=english")?L"查看社区分包目录":L"查看创意工坊附件");
+            else if(valid && !official)label(736,462+shift,268,L"暂无可核对的链接");
         }
         btn(28,510,128,prevId,L"上一页");btn(166,510,128,nextId,L"下一页");
         if(selected>=0)swprintf_s(detail,L"第 %d / %d 页    %s",page+1,pages(),sheet.rows[selected].name);

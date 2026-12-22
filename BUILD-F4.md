@@ -1,4 +1,4 @@
-# 构建 Server Plus F4 V0.20
+# 构建 Server Plus F4 V0.21
 
 源码包含 Skeeto 2.3.1 的相关上游源码和 Server Plus 修改。上游许可证及版本信息在 native-work/upstream 下。构建用现有的 Windows x86 MSVC 14.44.35207、Windows SDK 10.0.26100.0 和 Windows .NET Framework 4.x。工具链不随源码分发，BuildNative.ps1 的 Tools 参数接收包含 VC 与 SDK 的工具目录。
 
@@ -10,6 +10,6 @@
 .\Pack-F4.ps1
 ```
 
-Core 构建上游对象与资源。Hub 在临时生成源码中接入原生服务器列表，输出 server-plus-f4-v020.dll。Tests 使用隔离设置与缓存，完成时为核心写入构建测试哈希。Pack-F4.ps1 需要该哈希，并将安装包输出到 native-work/out。源码归档不含工具、测试名单、收藏、可执行产物或原版核心。
+Core 构建上游对象与资源。Hub 在临时生成源码中接入原生服务器列表，输出 server-plus-f4-v021.dll。Tests 使用隔离设置与缓存，完成时为核心写入构建测试哈希。Pack-F4.ps1 需要该哈希，并将安装包输出到 native-work/out。源码归档不含工具、测试名单、收藏、可执行产物或原版核心。
 
 启动查询助手时，DLL 从宿主可执行文件所在目录推导游戏路径，并把游戏目录设为后台的工作目录。助手可执行文件放在 ServerPlusF4，状态放在同一子目录的 data 下。上游按游戏版本维护的加载逻辑沿用现有兼容要求。

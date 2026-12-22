@@ -32,7 +32,7 @@ function Find-GameRoot {
     $roots[0]
 }
 function Assert-GameClosed {
-    if(Get-Process -Name left4dead2,ServerPlusF4Query,ServerPlusLive17 -ErrorAction SilentlyContinue){
+    if(Get-Process -Name left4dead2,ServerPlusF4Query,ServerPlusF4Query21,ServerPlusLive17,ServerPlusLive21 -ErrorAction SilentlyContinue){
         throw '请先正常退出游戏并等待查询助手退出。'
     }
 }
@@ -54,9 +54,9 @@ foreach($name in 'left4dead2.exe','bin\steam_api.dll','skeeto.dll'){
 }
 $core=Join-Path $GameRoot 'skeeto.dll'
 $runtimeDirectory=Join-Path $GameRoot 'ServerPlusF4'
-$query=Join-Path $runtimeDirectory 'ServerPlusF4Query.exe'
+$query=Join-Path $runtimeDirectory 'ServerPlusF4Query21.exe'
 $backups=Join-Path $runtimeDirectory 'backup'
-$receipt=Join-Path $backups 'original.sha256'
+$receipt=Join-Path $backups 'original-v021.sha256'
 $expectedBefore=@($release.supportedCoreHashes)
 $current=Get-FileSha $core
 if($Mode -eq 'Status'){
@@ -72,7 +72,7 @@ if($Mode -eq 'Status'){
 Assert-GameClosed
 if($Mode -eq 'Install'){
     $newCore=Join-Path $PSScriptRoot 'payload\ServerPlusF4Core.dll'
-    $newQuery=Join-Path $PSScriptRoot 'payload\ServerPlusF4Query.exe'
+    $newQuery=Join-Path $PSScriptRoot 'payload\ServerPlusF4Query21.exe'
     Assert-Hash $newCore $release.coreSha256
     Assert-Hash $newQuery $release.querySha256
     Assert-PeX86Dll $newCore

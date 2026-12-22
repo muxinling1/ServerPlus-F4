@@ -132,6 +132,7 @@ int main(int argc,char** argv){
     };
     assert(waitMap(L"c1m1_hotel",true,4000));
     assert(!wcscmp(preview.info.title,L"死亡中心") && !wcscmp(preview.info.chapter,L"旅馆"));
+    assert(!wcscmp(preview.englishName,L"Dead Center - Hotel"));
     DWORD again=GetTickCount();
     preview.select(L"");
     assert(waitMap(L"c1m1_hotel",true,4000));
