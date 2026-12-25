@@ -12,7 +12,16 @@ internal sealed class MapInfo {
 }
 internal enum MapAvailability { Unknown, Installed, Missing }
 internal sealed partial class MapCatalog {
-    readonly Dictionary<string,FileInfo> installed=new Dictionary<string,FileInfo>(StringComparer.OrdinalIgnoreCase);
+    sealed class MapFile {
+        public FileInfo Source;
+        public long Length;
+    }
+    readonly Dictionary<string,MapFile> installed=new Dictionary<string,MapFile>(StringComparer.OrdinalIgnoreCase);
+    // On Windows, a linked VPK may have a zero-length directory entry.
+    static long FileLength(FileInfo file){
+        if((file.Attributes & FileAttributes.ReparsePoint)==0)return file.Length;
+        using(var stream=File.OpenRead(file.FullName))return stream.Length;
+    }
     readonly Dictionary<string,DateTime> directories=new Dictionary<string,DateTime>();
     readonly HashSet<string> ambiguousTitles=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     static string MapCode(string raw){
@@ -26,12 +35,12 @@ internal sealed partial class MapCatalog {
         if(code=="" && installed.ContainsKey(input))code=input;
         if(code=="" || ambiguous.Contains(code) || (item.MapCode=="" && Encoding.UTF8.GetByteCount(input)>=31))
             return MapAvailability.Unknown;
-        FileInfo source;
+        MapFile source;
         if(installed.TryGetValue(code,out source)){
             try{
-                var current=new FileInfo(source.FullName);
+                var current=new FileInfo(source.Source.FullName);
                 if(!current.Exists)return MapAvailability.Missing;
-                if(current.LastWriteTimeUtc!=source.LastWriteTimeUtc || current.Length!=source.Length)
+                if(current.LastWriteTimeUtc!=source.Source.LastWriteTimeUtc || FileLength(current)!=source.Length)
                     return MapAvailability.Unknown;
                 return MapAvailability.Installed;
             }catch(IOException){return MapAvailability.Unknown;}
@@ -62,7 +71,8 @@ internal sealed partial class MapCatalog {
             try{
                 if(Directory.Exists(loose))foreach(string f in Directory.GetFiles(loose,"*.bsp")){
                     var file=new FileInfo(f);
-                    if(file.Length>0)installed[Path.GetFileNameWithoutExtension(f)]=file;
+                    long length=FileLength(file);
+                    if(length>0)installed[Path.GetFileNameWithoutExtension(f)]=new MapFile{Source=file,Length=length};
                 }
             }catch(IOException){Skipped++;}catch(UnauthorizedAccessException){Skipped++;}
         }
@@ -188,6 +198,8 @@ internal sealed partial class MapCatalog {
         if(info!=null)return info;
         if(localChapter!=null)return localChapter;
         if(maps.TryGetValue(code,out info))return info;
+        info=TitleOnly(code,progress);
+        if(info!=null)return info;
         // The 32-byte Steam map field can hold only 31 UTF-8 bytes before its terminator.
         if(code=="异世界之旅 mysterious worl" || Regex.IsMatch(code,@"^(异世界之旅( mysterious world tour)?|mysterious world tour)(\s*\[\d+/\d+\])?$",RegexOptions.IgnoreCase))
             return new MapInfo{Title="异世界之旅",EnglishName="Mysterious World Tour",Author="牛肉面、烈锋",Source="创意工坊 · 按标题匹配",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=2627011708"};
@@ -227,8 +239,9 @@ internal sealed partial class MapCatalog {
                             if(length+pre>0){
                                 string src=index==32767?file:Regex.Replace(file,@"_dir\.vpk$","_"+index.ToString("000")+".vpk",RegexOptions.IgnoreCase);
                                 var pack=new FileInfo(src);
-                                if(pack.Exists && pack.Length>=offset+length+(index==32767?dataStart:0))
-                                    installed[name]=pack;
+                                long sizeOnDisk=index==32767?input.BaseStream.Length:pack.Exists?FileLength(pack):0;
+                                if(sizeOnDisk>=offset+length+(index==32767?dataStart:0))
+                                    installed[name]=new MapFile{Source=pack,Length=sizeOnDisk};
                                 else ambiguous.Add(name);
                             }
                         }

@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
 internal sealed partial class MapCatalog {
-    // One record per release. Only explicitly listed aliases and exact chapter counts match.
+    // A release matches known map codes or a listed title with an exact chapter reference.
     sealed class Release {
         public readonly string[] Names,Codes;
         public readonly string Author,Url,Source;
-        public Release(string names,string author,string id,string codes){
+        public readonly bool MatchCodes;
+        public Release(string names,string author,string id,string codes,bool matchCodes=true){
+            MatchCodes=matchCodes;
             Names=names.Split('|');Codes=codes.Split(' ');Author=author;
             bool steam=id.StartsWith("s",StringComparison.Ordinal);
             Source=steam?"Steam 创意工坊":"GameMaps";
@@ -15,6 +17,30 @@ internal sealed partial class MapCatalog {
         }
     }
     static readonly Release[] releases={
+        new Release("冰与火|Freezer Burn","RyOK、Trunten","g2456","l4d2_win1 l4d2_win2 l4d2_win3 l4d2_win4 l4d2_win5 l4d2_win6"),
+        new Release("热带惊雷|Tropical Thunder","7empest","g32109","tropic_01 tropic_02 tropic_03 tropic_04"),
+        new Release("地狱迷宫|Labirinferno","K_vo75","g15286","labirinferno_parte1 labirinferno_parte2"),
+        new Release("死亡街区13|Dead Street 13|死街13号","2049*、ALX","g22298","shopcenter streets centralsquare urban school",false),
+        new Release("忧郁1|Glubtastic|忧郁","Dr. Face","g22803","Glubtastic Glubtastic_2 Glubtastic_3 Glubtastic_4 Glubtastic_5"),
+        new Release("呵呵20|hehe20","晨晨","g22780",
+            "hehe20_1 hehe20_2 hehe20_3 hehe20_4 hehe20_5 hehe20_6 hehe20_7 hehe20_8 hehe20_9 hehe20_10 "+
+            "hehe20_11 hehe20_12 hehe20_13 hehe20_14 hehe20_15 hehe20_16 hehe20_17 hehe20_18 hehe20_19 hehe20_20"),
+        new Release("天梯2|Ladder to Heaven 2","HLS","g35918","hls_10 hls_11 hls_12 hls_13 hls_14"),
+        new Release("天梯2重制版|Ladder to Heaven 2 Remake","HLS","s3849046472","hls_10_R hls_11_R hls_12_R hls_13_R hls_14_R"),
+        new Release("回到学校|Back to School|重返校园|返校","100_o/o_f@ke、romasm","g6691",
+            "l4d2_bts01_forest l4d2_bts02_station l4d2_bts03_town l4d2_bts04_cinema l4d2_bts05_church l4d2_bts06_school"),
+        new Release("伦理问题重制版|Questionable Ethics Remake","clipclop","g30453",
+            "quethics_1 quethics_2 quethics_3 quethics_4 quethics_5 quethics_6"),
+        new Release("阴暗森林|Dark Wood (Extended)|黑暗森林","Phaeton","g14120",
+            "dw_woods dw_underground dw_complex dw_otherworld dw_final"),
+        new Release("虚幻现实|Fictional Reality","Margevonn","g36793",
+            "fictionalreality-01 fictionalreality-02 fictionalreality-03 fictionalreality-04 fictionalreality-05 fictionalreality-06 fictionalreality-07"),
+        new Release("生还之锋重制版|Front of Survivors Remake|FOS Remake","烈锋","g25796",
+            "fosre01_maomaohill fosre02_fftown fosre03_factory fosre04_moors fosre05_92farm"),
+        new Release("佩萨罗2|Pesaro 2a Ondata","SimoFY","g26737",
+            "m1_trieste m2_centro m3_stazione m4_torraccia m5_iper_conad m6_adriatic_arena"),
+        new Release("逸层之外|Beyond the Exosphere","","s3833705669",
+            "bte1_housing bte2_aviation bte3_under bte4_outskirts bte5_escape"),
         new Release("17号城|City 17","Mixmedia","g2506","l4d2_city17_01 l4d2_city17_02 l4d2_city17_03 l4d2_city17_04 l4d2_city17_05"),
         new Release("天梯3|Ladder to Heaven 3","HLS","s3776054654","hls_15 hls_16 hls_17 hls_18 hls_19 hls_20"),
         new Release("白森林|White Forest","Missed（移植）","g16814","wfp1_track wfp2_horn wfp3_mill wfp4_commstation"),
@@ -30,7 +56,7 @@ internal sealed partial class MapCatalog {
         new Release("忧郁5|Glubtastic 5","Reliantlers、Dovy、Fug","s3366491323",
             "glubtastic5_1 glubtastic5_2 glubtastic5_3 glubtastic5_4 glubtastic5_5 glubtastic5_6 glubtastic5_bigtesco"),
         new Release("Baka|Baka1","BestCookBoi","g31662","baka_1 baka_2 baka_3 baka_4 baka_5 baka_6"),
-        new Release("彼得罗扎沃茨克|Z-PTZ|Z-PTZ v2","DarthDed","g21496","appartments district deepforest powerplant centr coast"),
+        new Release("彼得罗扎沃茨克|Z-PTZ|Z-PTZ v2","DarthDed","g21496","appartments district deepforest powerplant centr coast",false),
         new Release("洞穴之旅7 花海市|洞穴之旅7上-花海市","The flower sea、Mgcs.Yang","s3556891086",
             "cave7m1 cave7m2 cave7m3 cave7m4 cave7m5 cave7m6 cave7m7 cave7m9 cave7m10 cave7m11 cave7m12"),
         new Release("我的世界2|Deathcraft II|我的世界","ReZ（2026 修复版）","s3748554320",
@@ -50,6 +76,20 @@ internal sealed partial class MapCatalog {
     static string Alias(string value){
         return Regex.Replace(value,@"\s+","").Replace("【","[").Replace("】","]").Replace("／","/");
     }
+    // A verified campaign page can be shown without inferring an unverified BSP filename.
+    static MapInfo TitleOnly(string raw,string normalized){
+        if(Regex.IsMatch(normalized,@"^(天空之城|CityofSky)\[03TheAtrium\]$",RegexOptions.IgnoreCase))
+            return new MapInfo{Title="天空之城",Chapter="03 The Atrium",EnglishName="City of Sky",Author="西红柿炒番茄",
+                Source="创意工坊 · 按标题匹配",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=3861564008"};
+        if(Regex.IsMatch(normalized,@"^(诺兰传奇|AttackofNolan)\[[1-7]/7\]$",RegexOptions.IgnoreCase))
+            return new MapInfo{Title=raw,EnglishName="Attack of Nolan",Author="Familycreature4",
+                Source="社区目录 · 按标题匹配"};
+        if(Regex.IsMatch(normalized,@"^江门职院正式版\[[1-6]/6\]$"))
+            return new MapInfo{Title=raw,EnglishName="Jiangmen Polytechnic",Source="分包 · 版本待确认"};
+        if(Regex.IsMatch(normalized,@"^太原迎泽\[[1-4]/4\]$"))
+            return new MapInfo{Title=raw,EnglishName="Taiyuan-Yingze",Source="分包 · 版本待确认"};
+        return null;
+    }
     sealed class ChapterRecord {
         internal Release Book;
         internal string Code,Progress;
@@ -61,12 +101,13 @@ internal sealed partial class MapCatalog {
             for(int i=0;i<book.Codes.Length;i++){
                 var item=new ChapterRecord{Book=book,Code=book.Codes[i],Progress="["+(i+1)+"/"+book.Codes.Length+"]"};
                 // Generic BSP names such as "coast" cannot identify a campaign alone.
-                if(book.Url!="https://www.gamemaps.com/details/21496")result.Add(item.Code,item);
+                if(book.MatchCodes)result.Add(item.Code,item);
                 foreach(string name in book.Names){
                     string alias=Alias(name)+item.Progress;
                     ChapterRecord existing;
                     if(result.TryGetValue(alias,out existing) && existing!=item)throw new InvalidOperationException("Duplicate campaign alias: "+alias);
                     result[alias]=item;
+                    if(book.MatchCodes)result[Alias(name)+"["+item.Code+"]"]=item;
                 }
             }
         }

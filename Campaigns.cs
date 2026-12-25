@@ -11,8 +11,6 @@ internal sealed partial class MapCatalog {
     internal volatile Dictionary<string,MapInfo> remote=Fallback();
     static Dictionary<string,MapInfo> Fallback(){
         var index=new Dictionary<string,MapInfo>(StringComparer.OrdinalIgnoreCase);
-        foreach(string code in "l4d2_bts01_forest l4d2_bts02_station l4d2_bts03_town l4d2_bts04_cinema l4d2_bts05_church l4d2_bts06_school".Split(' '))
-            index[code]=new MapInfo{MapCode=code,Title="重返校园",EnglishName="Back to School",Source="GameMaps · 完整战役",Url="https://www.gamemaps.com/details/6691"};
         foreach(string code in "ps01_lowwater_hp19 ps02_underworks ps03_backwater lw04_lastcrossing".Split(' '))
             index[code]=new MapInfo{MapCode=code,Title="3 号泵站",Source="Steam 创意工坊",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=3855526407"};
         for(int i=1;i<=4;i++){
