@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cstddef>
 namespace ServerPlus {
+enum class MapAvailability : ULONG { Unknown, Installed, Missing };
 struct PreviewInfo {
     LONG state;
     wchar_t title[96],chapter[80],author[80],source[56],installed[48],url[80];
@@ -17,11 +18,12 @@ struct PreviewMemory {
     volatile LONG response;
     PreviewInfo info;
     ULONG englishCapacity;
-    BYTE reserved[4];
+    volatile ULONG availability;
     BYTE rgba[256*128*4];
     wchar_t englishName[128];
 };
 static_assert(offsetof(PreviewMemory,response)==128 && offsetof(PreviewMemory,englishCapacity)==1016 &&
+    offsetof(PreviewMemory,availability)==1020 &&
     offsetof(PreviewMemory,rgba)==1024 && offsetof(PreviewMemory,englishName)==1024+256*128*4,"preview IPC layout");
 inline bool validLink(const wchar_t* url){
     if(!wcscmp(url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=2822676401&l=english"))return true;
@@ -40,6 +42,7 @@ struct Preview {
     LONG token=0;
     wchar_t current[48]{};
     PreviewInfo info{};
+    MapAvailability availability=MapAvailability::Unknown;
     wchar_t englishName[128]{};
     BYTE pixels[256*128*4]{};
     bool shown=false;
@@ -63,10 +66,11 @@ struct Preview {
         if(file)CloseHandle(file);
         file=nullptr;
     }
-    bool select(const wchar_t* code){
-        bool changed=wcscmp(current,code)!=0;
+    bool select(const wchar_t* code,bool refresh=false){
+        bool changed=refresh || wcscmp(current,code)!=0;
         if(changed){
             wcscpy_s(current,code);info={};englishName[0]=0;shown=false;since=GetTickCount();++serial;
+            availability=MapAvailability::Unknown;
             token=token==LONG_MAX?1:token+1;
         }
         auto view=mapped.load();
@@ -80,6 +84,7 @@ struct Preview {
         if(!*code || view->response!=token || shown)return changed;
         MemoryBarrier();
         PreviewInfo next=view->info;
+        auto status=static_cast<MapAvailability>(view->availability);
         wchar_t nextEnglish[128];
         memcpy(nextEnglish,view->englishName,sizeof(nextEnglish));
         nextEnglish[127]=0;
@@ -88,7 +93,9 @@ struct Preview {
         if(view->response!=token || next.state<0 || next.state>2)return changed;
         next.title[95]=next.chapter[79]=next.author[79]=next.source[55]=next.installed[47]=next.url[79]=0;
         if(!validLink(next.url))next.url[0]=0;
-        if(memcmp(&next,&info,sizeof(info))!=0 || wcscmp(nextEnglish,englishName)){
+        if(status!=MapAvailability::Installed && status!=MapAvailability::Missing)status=MapAvailability::Unknown;
+        if(memcmp(&next,&info,sizeof(info))!=0 || wcscmp(nextEnglish,englishName) || status!=availability){
+            availability=status;
             info=next;wcscpy_s(englishName,nextEnglish);shown=info.state==2;++serial;return true;
         }
         return changed;

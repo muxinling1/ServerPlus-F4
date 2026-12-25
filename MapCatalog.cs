@@ -5,19 +5,43 @@ using System.Text.RegularExpressions;
 using System.Collections.Generic;
 
 internal sealed class MapInfo {
+    public bool ConflictingVersion;
     public string MapCode="", Title, Chapter="", Author="", Source="", Url="", Cover="", Code="";
     public string EnglishName="";
     public string Label { get { return Title+(Chapter==""?"":" · "+Chapter); } }
 }
+internal enum MapAvailability { Unknown, Installed, Missing }
 internal sealed partial class MapCatalog {
-    readonly HashSet<string> installed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    public string InstallLabel(string raw,MapInfo item){
-        if(item.Source=="游戏自带")return "游戏自带";
-        var code=Regex.Replace(raw.Trim(),@"^maps[\\/]|\.bsp$","",RegexOptions.IgnoreCase);
-        if(item.MapCode!="")code=item.MapCode;
-        if(installed.Contains(code))return "本地已找到地图";
-        if(item.Code!="")return "有战役文件 · 地图未确认";
-        return Regex.IsMatch(code,@"^[a-zA-Z0-9_\-]+$")?"本地未找到地图":"安装状态未知";
+    readonly Dictionary<string,FileInfo> installed=new Dictionary<string,FileInfo>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string,DateTime> directories=new Dictionary<string,DateTime>();
+    readonly HashSet<string> ambiguousTitles=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static string MapCode(string raw){
+        return Regex.Replace((raw??"").Trim(),@"^maps[\\/]|\.bsp$","",RegexOptions.IgnoreCase);
+    }
+    public MapAvailability Availability(string raw,MapInfo item){
+        string input=MapCode(raw);
+        if(input=="" || input.Contains("\uFFFD") || item.ConflictingVersion || ambiguousTitles.Contains(Alias(input)))
+            return MapAvailability.Unknown;
+        string code=item.MapCode;
+        if(code=="" && installed.ContainsKey(input))code=input;
+        if(code=="" || ambiguous.Contains(code) || (item.MapCode=="" && Encoding.UTF8.GetByteCount(input)>=31))
+            return MapAvailability.Unknown;
+        FileInfo source;
+        if(installed.TryGetValue(code,out source)){
+            try{
+                var current=new FileInfo(source.FullName);
+                if(!current.Exists)return MapAvailability.Missing;
+                if(current.LastWriteTimeUtc!=source.LastWriteTimeUtc || current.Length!=source.Length)
+                    return MapAvailability.Unknown;
+                return MapAvailability.Installed;
+            }catch(IOException){return MapAvailability.Unknown;}
+            catch(UnauthorizedAccessException){return MapAvailability.Unknown;}
+        }
+        return Skipped==0?MapAvailability.Missing:MapAvailability.Unknown;
+    }
+    internal static string InstallLabel(MapAvailability status,MapInfo item){
+        if(status==MapAvailability.Installed)return item.Source=="游戏自带"?"游戏自带":"本地已找到地图";
+        return status==MapAvailability.Missing?"本地未找到地图":"安装状态未知";
     }
     readonly Dictionary<string,MapInfo> maps=new Dictionary<string,MapInfo>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string,string> words=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -26,10 +50,22 @@ internal sealed partial class MapCatalog {
     readonly HashSet<string> ambiguous=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string,MapInfo> numbered=new Dictionary<string,MapInfo>(StringComparer.OrdinalIgnoreCase);
     public int OfficialCount, LocalCount, Skipped;
+    public bool FilesChanged(){
+        foreach(var dir in directories)if(Directory.GetLastWriteTimeUtc(dir.Key)!=dir.Value)return true;
+        return false;
+    }
     public MapCatalog(string game){
         string root=Path.Combine(game,"left4dead2");
-        string loose=Path.Combine(root,"maps");
-        if(Directory.Exists(loose))foreach(string f in Directory.GetFiles(loose,"*.bsp"))installed.Add(Path.GetFileNameWithoutExtension(f));
+        foreach(string folder in new[]{"left4dead2","left4dead2_dlc1","left4dead2_dlc2","left4dead2_dlc3","update"}){
+            string loose=Path.Combine(game,folder,"maps");
+            directories[loose]=Directory.GetLastWriteTimeUtc(loose);
+            try{
+                if(Directory.Exists(loose))foreach(string f in Directory.GetFiles(loose,"*.bsp")){
+                    var file=new FileInfo(f);
+                    if(file.Length>0)installed[Path.GetFileNameWithoutExtension(f)]=file;
+                }
+            }catch(IOException){Skipped++;}catch(UnauthorizedAccessException){Skipped++;}
+        }
         ReadPack(Path.Combine(root,"pak01_dir.vpk"),true);
         foreach(string dlc in new[]{"left4dead2_dlc1","left4dead2_dlc2","left4dead2_dlc3"})
             ReadPack(Path.Combine(game,dlc,"pak01_dir.vpk"),true);
@@ -43,11 +79,11 @@ internal sealed partial class MapCatalog {
             string chapter=ChapterName(Translate(entry.Value.Value,englishWords));
             maps[entry.Key].EnglishName=title==""?chapter:chapter=="" || String.Equals(title,chapter,StringComparison.OrdinalIgnoreCase)?title:title+" - "+chapter;
         }
-        officialNames.Clear();
         foreach(string dir in new[]{Path.Combine(root,"addons"),Path.Combine(root,@"addons\workshop")}){
+            directories[dir]=Directory.GetLastWriteTimeUtc(dir);
             if(!Directory.Exists(dir))continue;
             try {foreach(string file in Directory.GetFiles(dir,"*.vpk"))ReadPack(file,false);}
-            catch(UnauthorizedAccessException){Skipped++;}
+            catch(IOException){Skipped++;}catch(UnauthorizedAccessException){Skipped++;}
         }
         var totals=new Dictionary<string,int>();
         foreach(var m in maps.Values)if(m.Source=="游戏自带"){
@@ -58,9 +94,24 @@ internal sealed partial class MapCatalog {
             var m=item.Value;
             if(m.Source!="游戏自带")continue;
             var part=Regex.Match(item.Key,@"^c\d+m(\d+)_",RegexOptions.IgnoreCase);
-            if(part.Success)numbered[m.Title+"["+part.Groups[1].Value+"/"+totals[m.Title]+"]"]=m;
-            if(m.Chapter!="")numbered[m.Title+"["+m.Chapter+"]"]=m;
+            var keys=officialNames[item.Key];
+            string english=Translate(keys.Key,englishWords);
+            string chapter=ChapterName(Translate(keys.Value,englishWords));
+            if(part.Success){
+                string suffix="["+part.Groups[1].Value+"/"+totals[m.Title]+"]";
+                AddChapter(m.Title+suffix,m);
+                if(english!="")AddChapter(english+suffix,m);
+            }
+            if(m.Chapter!="")AddChapter(m.Title+"["+m.Chapter+"]",m);
+            if(english!="" && chapter!="")AddChapter(english+"["+chapter+"]",m);
         }
+        officialNames.Clear();
+    }
+    void AddChapter(string label,MapInfo item){
+        string key=Alias(label);
+        MapInfo previous;
+        if(numbered.TryGetValue(key,out previous) && previous.MapCode!=item.MapCode)ambiguousTitles.Add(key);
+        else numbered[key]=item;
     }
     static void Localize(string text,Dictionary<string,string> locale){
         foreach(Match m in Regex.Matches(text,"\"(L4D360UI_(?:CampaignName|LevelName_COOP)_C[0-9M]+)\"\\s*\"([^\"]+)\"",RegexOptions.IgnoreCase))
@@ -101,15 +152,41 @@ internal sealed partial class MapCatalog {
                 Source=official?"游戏自带":url==""?"本地 VPK · 未提供可用链接":url.Contains("steamcommunity")?"Steam 创意工坊":"GameMaps"};
             if(official)officialNames[code]=new KeyValuePair<string,string>(titleKey,chapterKey);
         }
+        if(!official)IndexLocalChapters(text,title);
+    }
+    void IndexLocalChapters(string text,string title){
+        // Coop chapter numbers can differ from the suffix of the BSP filename.
+        var coop=Regex.Match(text,@"(?i)""coop""\s*\{((?:[^{}]|\{[^{}]*\})*)\}");
+        if(!coop.Success)return;
+        var chapters=Regex.Matches(coop.Groups[1].Value, @"""(\d+)""\s*\{([^{}]*)\}");
+        var ordered=new List<MapInfo>();
+        foreach(Match chapter in chapters){
+            MapInfo item;
+            string code=Field(chapter.Groups[2].Value,"Map");
+            if(chapter.Groups[1].Value!=(ordered.Count+1).ToString() || !maps.TryGetValue(code,out item) ||
+                item.Title!=title || ordered.Contains(item))return;
+            ordered.Add(item);
+        }
+        for(int i=0;i<ordered.Count;i++){
+            var item=ordered[i];
+            AddChapter(title+"["+(i+1)+"/"+ordered.Count+"]",item);
+            if(item.Chapter!="")AddChapter(title+"["+item.Chapter+"]",item);
+        }
     }
     public MapInfo Lookup(string raw){
-        string code=Regex.Replace((raw??"").Trim(),@"^maps[\\/]|\.bsp$","",RegexOptions.IgnoreCase);
+        string code=MapCode(raw);
         MapInfo info;
         if(ambiguous.Contains(code))return new MapInfo{Title=code,Source="本地多个附件重名，来源待确认"};
         var progress=Alias(code).Replace("寂静时分[","静寂时分[");
-        if(numbered.TryGetValue(progress,out info))return info;
+        if(ambiguousTitles.Contains(progress))return new MapInfo{Title=code,Source="多个章节重名，来源待确认"};
+        MapInfo localChapter;
+        if(numbered.TryGetValue(progress,out localChapter) && ambiguous.Contains(localChapter.MapCode))
+            return new MapInfo{Title=code,Source="本地多个附件重名，来源待确认"};
         info=LibraryLookup(code,progress);
+        if(localChapter!=null && info!=null && !String.Equals(info.MapCode,localChapter.MapCode,StringComparison.OrdinalIgnoreCase))
+            return new MapInfo{Title=code,Source="多个章节重名，来源待确认",ConflictingVersion=true};
         if(info!=null)return info;
+        if(localChapter!=null)return localChapter;
         if(maps.TryGetValue(code,out info))return info;
         // The 32-byte Steam map field can hold only 31 UTF-8 bytes before its terminator.
         if(code=="异世界之旅 mysterious worl" || Regex.IsMatch(code,@"^(异世界之旅( mysterious world tour)?|mysterious world tour)(\s*\[\d+/\d+\])?$",RegexOptions.IgnoreCase))
@@ -132,9 +209,9 @@ internal sealed partial class MapCatalog {
     void ReadPack(string file,bool official){
         try {
             using(var input=new BinaryReader(File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))){
-                if(input.ReadUInt32()!=0x55aa1234)return;
+                if(input.ReadUInt32()!=0x55aa1234){Skipped++;return;}
                 uint version=input.ReadUInt32(),size=input.ReadUInt32();
-                if((version!=1 && version!=2)||size>32*1024*1024)return;
+                if((version!=1 && version!=2)||size>32*1024*1024){Skipped++;return;}
                 if(version==2)input.BaseStream.Position=28;
                 long dataStart=input.BaseStream.Position+size;
                 using(var tree=new BinaryReader(new MemoryStream(input.ReadBytes((int)size)))){
@@ -145,7 +222,16 @@ internal sealed partial class MapCatalog {
                         long offset=tree.ReadUInt32(),length=tree.ReadUInt32();
                         if(tree.ReadUInt16()!=65535)throw new InvalidDataException();
                         string path=(dir+"/"+name+"."+ext).ToLowerInvariant();
-                        if(path.StartsWith("maps/") && path.EndsWith(".bsp"))installed.Add(name);
+                        if(dir.Equals("maps",StringComparison.OrdinalIgnoreCase) && ext.Equals("bsp",StringComparison.OrdinalIgnoreCase)){
+                            if(!official && installed.ContainsKey(name))ambiguous.Add(name);
+                            if(length+pre>0){
+                                string src=index==32767?file:Regex.Replace(file,@"_dir\.vpk$","_"+index.ToString("000")+".vpk",RegexOptions.IgnoreCase);
+                                var pack=new FileInfo(src);
+                                if(pack.Exists && pack.Length>=offset+length+(index==32767?dataStart:0))
+                                    installed[name]=pack;
+                                else ambiguous.Add(name);
+                            }
+                        }
                         var locale=!official?null:path=="resource/l4d360ui_schinese.txt"?words:path=="resource/l4d360ui_english.txt"?englishWords:null;
                         bool cover=path.StartsWith("materials/vgui/maps/") && path.EndsWith(".vtf") && length<=524288;
                         if(!cover && locale==null && !(official?Regex.IsMatch(path,@"^missions/campaign\d+\.txt$"):dir.Equals("missions",StringComparison.OrdinalIgnoreCase)&&ext.Equals("txt",StringComparison.OrdinalIgnoreCase))){

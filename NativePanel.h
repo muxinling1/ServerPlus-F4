@@ -32,6 +32,8 @@ struct Panel {
     LONG ticket=0;
     Endpoint pendingKey=0;
     Endpoint joinTarget=0;
+    Endpoint detailTarget=0;
+    unsigned detailVersion=0;
     bool joinPressed=false;
     unsigned pendingVersion=0;
     int ruleMode=0,ruleDifficulty=0;
@@ -133,16 +135,20 @@ struct Panel {
     wchar_t query[64]{},searchLabel[88]{};
     static Endpoint key(const Row& r){return (Endpoint(r.ip)<<16)|r.port;}
     static int number(const wchar_t* p){return _wtoi(p);}
+    static bool playerCount(const Row& r,int& players,int& capacity){
+        wchar_t extra;
+        return swscanf_s(r.players,L"%d / %d %lc",&players,&capacity,&extra,1u)==2 &&
+            players>=0 && capacity>0;
+    }
     bool matches(const Row& r)const{
         if(modeFilter && (!r.live || sheet.magic==cachedMagic || (modeFilter==unknownChoice?r.mode!=0:r.mode!=modeFilter)))return false;
         if(recentOnly && rank(key(r))==10)return false;
         if(hideOffline && !r.live && sheet.magic!=cachedMagic)return false;
         if(only && !stars.contains(key(r)))return false;
         if(r.live && (hideFull||hideEmpty)){
-            const wchar_t* slash=wcschr(r.players,L'/');
-            if(slash){
-                int n=number(r.players),capacity=number(slash+1);
-                if((hideEmpty && n==0) || (hideFull && capacity>0 && n>=capacity))return false;
+            int n,capacity;
+            if(playerCount(r,n,capacity)){
+                if((hideEmpty && n==0) || (hideFull && n>=capacity))return false;
             }
         }
         if(!*query)return true;
@@ -155,7 +161,7 @@ struct Panel {
             auto v=preview.mapped.load();
             if(v)InterlockedExchange(&v->ruleRequest,0);
         }
-        joinTarget=0;joinPressed=false;
+        joinTarget=0;joinPressed=false;detailTarget=0;
         selected=-1;selectedIp=0;selectedPort=0;lastKey=0;
         pendingKey=0;waiting=false;ruleMode=ruleDifficulty=0;
     }
@@ -223,7 +229,10 @@ struct Panel {
     wchar_t caption[96]{},detail[256]{};
     wchar_t creator[112]{},origin[96]{},rawName[80]{};
     bool previewTick(){
-        bool changed=preview.select(selected>=0?sheet.rows[selected].raw:L"");
+        Endpoint target=selected>=0?key(sheet.rows[selected]):0;
+        bool refresh=target!=detailTarget || detailVersion!=version;
+        detailTarget=target;detailVersion=version;
+        bool changed=preview.select(selected>=0?sheet.rows[selected].raw:L"",refresh);
         bool updated=ruleTick();
         if(selected>=0 && ruleMode>0 && ruleMode<8 && !sheet.rows[selected].mode &&
            pendingKey==key(sheet.rows[selected]) && pendingVersion==version && phase==Ready){
@@ -234,7 +243,8 @@ struct Panel {
         return updated || changed;
     }
     bool hasDetails() const{
-        return selected>=0 && preview.info.title[0] && !wcscmp(preview.current,sheet.rows[selected].raw);
+        return selected>=0 && detailVersion==version && detailTarget==key(sheet.rows[selected]) &&
+            preview.info.title[0] && !wcscmp(preview.current,sheet.rows[selected].raw);
     }
     int pages() const {return count?(count+perPage-1)/perPage:1;}
     bool sync(){
@@ -372,7 +382,9 @@ struct Panel {
             return false;
         }
         auto btn=[&](int a,int b,int w,int id,const wchar_t* title){button(x+u(a),y+u(b),u(w),id,title);};
-        auto label=[&](int a,int b,int w,const wchar_t* title){text(x+u(a),y+u(b),title,u(w));};
+        auto label=[&](int a,int b,int w,const wchar_t* title,COLORREF color=RGB(180,188,197)){
+            text(x+u(a),y+u(b),title,u(w),color);
+        };
         btn(28,96,76,backId,L"返回");
         btn(112,96,112,reloadId,L"刷新状态");
         btn(232,96,112,listId,L"重查名单");
@@ -415,7 +427,10 @@ struct Panel {
             label(100,top+8,181,r.name);
             label(286,top+8,65,sheet.magic==cachedMagic?L"待刷新":!r.live?L"—":r.mode?modeName(r.mode):L"未知");
             label(356,top+8,179,r.map);
-            label(542,top+8,78,sheet.magic==cachedMagic?L"—":r.players);label(625,top+8,79,sheet.magic==cachedMagic?L"待刷新":r.ping);
+            int players,capacity;
+            bool full=r.live && playerCount(r,players,capacity) && players>=capacity;
+            label(542,top+8,78,sheet.magic==cachedMagic?L"—":r.players,full?RGB(255,190,145):RGB(180,188,197));
+            label(625,top+8,79,sheet.magic==cachedMagic?L"待刷新":r.ping);
         }
         if(selected<0){
             label(736,204,266,L"地图详情");
@@ -460,7 +475,8 @@ struct Panel {
             swprintf_s(origin,L"来源  %s",valid?m.source:L"—");
             label(736,378+shift,268,creator);label(736,402+shift,268,origin);
             bool official=valid && !wcscmp(m.installed,L"游戏自带");
-            if(!official)label(736,426+shift,268,valid?m.installed:L"等待本地检查");
+            if(!official)label(736,426+shift,268,valid && preview.availability==MapAvailability::Missing
+                ?L"本机未安装当前章节":valid?m.installed:L"等待本地检查");
             if(valid && validLink(m.url))btn(736,hasEnglish && hasChapter?474:454,268,addonId,wcsstr(m.url,L"gamemaps.com")?L"查看 GameMaps 附件":wcsstr(m.url,L"&l=english")?L"查看社区分包目录":L"查看创意工坊附件");
             else if(valid && !official)label(736,462+shift,268,L"暂无可核对的链接");
         }

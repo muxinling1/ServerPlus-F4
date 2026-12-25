@@ -14,6 +14,7 @@ static void toolsTest(){
     p.active=true;p.gotStars=true;p.sheet.count=18;
     for(int i=0;i<18;i++){
         auto& r=p.sheet.rows[i];r.ip=0xc0000201+i;r.port=27015;r.live=1;
+        wcscpy_s(r.raw,L"c2m1_highway");
         swprintf_s(r.name,L"Alpha 测试 %02d",i);
         wcscpy_s(r.map,i%2?L"死亡中心":L"黑色狂欢节");
         swprintf_s(r.players,L"%d / 18",i+1);
@@ -52,6 +53,8 @@ static void toolsTest(){
     assert(p.view[0]==first);
     assert(!p.wheel(-60));assert(p.wheel(-60) && p.page==1);
     assert(p.wheel(120) && p.page==0);
+    p.dispatch(5,rowId);p.previewTick();
+    wcscpy_s(preview.info.title,L"黑色狂欢节");preview.availability=MapAvailability::Installed;
     p.dispatch(5,rowId,true,1000,{10,10});assert(!p.doubleJoin);
     p.dispatch(5,rowId,true,1050,{10,10});assert(p.doubleJoin);
     p.dispatch(5,rowId,true,1200,{10,10});p.rebuild();
@@ -133,6 +136,7 @@ int main(int argc,char** argv){
     assert(waitMap(L"c1m1_hotel",true,4000));
     assert(!wcscmp(preview.info.title,L"死亡中心") && !wcscmp(preview.info.chapter,L"旅馆"));
     assert(!wcscmp(preview.englishName,L"Dead Center - Hotel"));
+    assert(preview.availability==MapAvailability::Installed);
     DWORD again=GetTickCount();
     preview.select(L"");
     assert(waitMap(L"c1m1_hotel",true,4000));
@@ -148,6 +152,7 @@ int main(int argc,char** argv){
     assert(waitMap(L"广州增城 v8.06 [3/5]",false,4000) && wcsstr(preview.info.url,L"2396847377"));
     assert(waitMap(L"血战太平洋 [2/4]",false,4000) && wcsstr(preview.info.url,L"3823565800"));
     assert(waitMap(L"广西南宁 [4/5]",false,4000) && !*preview.info.url);
+    assert(preview.availability==MapAvailability::Unknown);
     puts("PASS: Nanning, Zengcheng versions, Bloody Pacific, wrong chapter total");
     assert(waitMap(L"白森林 [2/4]",false,4000));
     assert(wcscmp(preview.info.author,L"未提供") && validLink(preview.info.url));
@@ -205,7 +210,7 @@ int main(int argc,char** argv){
             for(const RECT& old:rects)assert(!IntersectRect(&both,&old,&here));
             rects.push_back(here);
         };
-        auto text=[&](int x,int y,const wchar_t*,int w){check(x,y,w);};
+        auto text=[&](int x,int y,const wchar_t*,int w,COLORREF){check(x,y,w);};
         auto picture=[&](int x,int y,int w,int h){check(x,y,w);assert(y+h<=size.second);return true;};
         assert(!panel.draw(ox,oy,u,button,text,picture) && buttons.count(openId));
         assert(panel.dispatch(5,openId));int seen=0;
@@ -224,7 +229,7 @@ int main(int argc,char** argv){
                 for(int pass=0;pass<2;pass++){
                     buttons.clear();rects.clear();
                     assert(panel.draw(ox,oy,u,button,text,picture));
-                    assert(buttons.count(infoId) && buttons.count(joinId)==unsigned(panel.sheet.rows[panel.selected].live));
+                    assert(buttons.count(infoId) && buttons.count(joinId)==unsigned(panel.canJoin()));
                     assert(panel.dispatch(5,infoId));
                 }
             }

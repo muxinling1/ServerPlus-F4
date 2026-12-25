@@ -15,6 +15,8 @@ internal sealed partial class MapCatalog {
         }
     }
     static readonly Release[] releases={
+        new Release("17号城|City 17","Mixmedia","g2506","l4d2_city17_01 l4d2_city17_02 l4d2_city17_03 l4d2_city17_04 l4d2_city17_05"),
+        new Release("天梯3|Ladder to Heaven 3","HLS","s3776054654","hls_15 hls_16 hls_17 hls_18 hls_19 hls_20"),
         new Release("白森林|White Forest","Missed（移植）","g16814","wfp1_track wfp2_horn wfp3_mill wfp4_commstation"),
         new Release("广西南宁|广西-南宁|Nanning City|广西-南宁 V1.16.1","HerobrineAce","g30514",
             "nanningcity_departure_m1 nanningcity_chaoyang_square_m2 nanningcity_main_street_m3 nanningcity_main_road_m4 nanningcity_workzone_m5 nanningcity_bridge_m6"),
@@ -92,6 +94,7 @@ internal sealed partial class MapCatalog {
         string english=same && Regex.IsMatch(book.Names[0],@"[\u4e00-\u9fff]")
             ?Array.Find(book.Names,name=>Regex.IsMatch(name,@"^[\x20-\x7e]+$") && Regex.IsMatch(name,@"[A-Za-z]")):null;
         return new MapInfo{Title=title,MapCode=id,
+            ConflictingVersion=!same,
             EnglishName=english??"",
             Chapter=local==null?"":local.Chapter,
             Author=local!=null && local.Author!=""?local.Author:same?book.Author:"",

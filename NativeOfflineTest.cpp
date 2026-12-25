@@ -27,6 +27,7 @@ static void toolsTest(){
     p.active=true;p.gotStars=true;p.sheet.count=18;
     for(int i=0;i<18;i++){
         auto& r=p.sheet.rows[i];r.ip=0xc0000201+i;r.port=27015;r.live=1;
+        wcscpy_s(r.raw,L"c2m1_highway");
         swprintf_s(r.name,L"Alpha 测试 %02d",i);
         wcscpy_s(r.map,i%2?L"死亡中心":L"黑色狂欢节");
         swprintf_s(r.players,L"%d / 18",i+1);
@@ -99,6 +100,8 @@ static void toolsTest(){
     assert(p.view[0]==first);
     assert(!p.wheel(-60));assert(p.wheel(-60) && p.page==1);
     assert(p.wheel(120) && p.page==0);
+    p.dispatch(5,rowId);p.previewTick();
+    wcscpy_s(preview.info.title,L"黑色狂欢节");preview.availability=MapAvailability::Installed;
     p.dispatch(5,rowId,true,1000,{10,10});assert(!p.doubleJoin);
     p.dispatch(5,rowId,true,1050,{10,10});assert(p.doubleJoin);
     p.dispatch(5,rowId,true,1200,{10,10});p.rebuild();
@@ -122,9 +125,99 @@ static void toolsTest(){
     puts("PASS: search, filters, stable numeric sort, favorites, wheel and double-click safeguards");
 }
 ServerPlus::GroupLevel::Symbols::~Symbols(){}
-int main(){
+static void joinTest(){
+    using namespace ServerPlus;
+    static PreviewMemory v{};
+    preview.mapped.store(&v);
+    {
+        static Panel j;
+        j.active=true;j.sheet.count=2;j.version=revision.load();
+        for(int i=0;i<2;i++){
+            Row& row=j.sheet.rows[i];row.ip=0xc0000201;row.port=27015+i;row.live=1;
+            wcscpy_s(row.raw,L"c1m1_hotel");wcscpy_s(row.players,L"7 / 8");
+        }
+        j.rebuild();j.dispatch(5,rowId);
+        char cmd[64]{};
+        phase=Ready;completed=GetTickCount();
+        auto reply=[&](MapAvailability availability){
+            j.previewTick();
+            wcscpy_s(v.info.title,L"死亡中心");
+            v.availability=static_cast<ULONG>(availability);
+            v.response=v.request;
+            j.previewTick();
+        };
+        auto allowed=[&](bool full){
+            assert(j.canJoin() && j.connectCommand(cmd));
+            j.dispatch(5,joinId);assert(j.joinPressed);
+            j.dispatch(5,rowId,true,100);j.dispatch(5,rowId,true,150);assert(j.doubleJoin);
+            for(auto size:{std::pair<int,int>{1280,720},{1920,1080},{2560,1440},{3440,1440},{3840,2160}}){
+                float scale=(std::min)((size.first-48.f)/1040,(size.second-48.f)/600);
+                auto u=[=](int n){return int(n*scale+.5f);};
+                bool registered=false,highlighted=false;
+                j.draw(0,0,u,
+                    [&](int x,int y,int width,int id,const wchar_t* title){
+                        if(id==joinId)registered=x==u(832) && y==u(510) && width==u(180) && !wcscmp(title,L"加入服务器");
+                    },
+                    [&](int x,int y,const wchar_t*,int,COLORREF color){
+                        if(x==u(542) && y==u(189))highlighted=color==RGB(255,190,145);
+                    },[](int,int,int,int){return true;});
+                assert(registered && highlighted==full);
+            }
+        };
+        allowed(false);
+        reply(MapAvailability::Unknown);allowed(false);
+        reply(MapAvailability::Missing);allowed(false);
+        reply(MapAvailability::Installed);allowed(false);
+        auto& players=j.sheet.rows[0].players;
+        for(auto count:{L"8 / 8",L"9 / 8"}){
+            wcscpy_s(players,count);allowed(true);
+        }
+        wcscpy_s(players,L"0 / 0");allowed(false);
+        wcscpy_s(players,L"7 / 8");
+        phase=Queued;j.dispatch(5,joinId);
+        assert(j.joinTarget && !j.joinPressed && !j.connectCommand(cmd));
+        phase=Updating;j.dispatch(5,waitJoinId);
+        assert(!j.joinPressed && !j.doubleJoin);
+        j.dispatch(5,rowId+1);assert(!j.joinTarget && !j.hasDetails());
+        reply(MapAvailability::Installed);
+        j.dispatch(5,waitJoinId);phase=Failed;j.sync();
+        assert(!j.joinTarget && !j.canJoin());
+        phase=Updating;j.sheet.magic=cachedMagic;j.dispatch(5,waitJoinId);assert(!j.joinTarget);
+        j.sheet.magic=0x44505353;j.dispatch(5,waitJoinId);assert(j.joinTarget);
+        published=j.sheet;++revision;completed=GetTickCount();phase=Ready;
+        assert(!j.canJoin());j.sync();
+        assert(j.canJoin());j.previewTick();
+        assert(j.canJoin());reply(MapAvailability::Installed);
+        assert(j.canJoin() && j.joinTarget && !j.joinPressed);
+        j.dispatch(5,waitJoinId);assert(!j.joinPressed);
+        j.dispatch(5,rowId+1,true,100);j.dispatch(5,rowId+1,true,150);assert(!j.doubleJoin);
+        j.dispatch(5,joinId);assert(j.joinPressed && j.connectCommand(cmd));
+        assert(!strcmp(cmd,"connect 192.0.2.1:27016"));
+        phase=Updating;j.dispatch(5,waitJoinId);assert(j.joinTarget);
+        wcscpy_s(published.rows[1].raw,L"other_map");++revision;phase=Ready;j.sync();
+        assert(j.canJoin());j.previewTick();assert(j.canJoin());
+        assert(v.request!=v.response);
+        reply(MapAvailability::Missing);assert(j.joinTarget && j.canJoin());
+        j.dispatch(5,joinId);assert(j.joinPressed && j.connectCommand(cmd));
+        phase=Updating;j.dispatch(5,waitJoinId);assert(j.joinTarget);
+        wcscpy_s(published.rows[1].players,L"8 / 8");++revision;phase=Ready;j.sync();
+        assert(j.joinTarget && j.canJoin() && !j.joinPressed);
+        j.dispatch(5,joinId);assert(j.joinPressed && j.connectCommand(cmd));
+        phase=Updating;j.dispatch(5,waitJoinId);
+        published.rows[1].live=0;++revision;phase=Ready;j.sync();
+        assert(!j.joinTarget && !j.canJoin());
+        phase=Updating;j.dispatch(5,rowId);j.dispatch(5,waitJoinId);
+        published.rows[0].port=27017;++revision;phase=Ready;j.sync();
+        assert(j.selected<0 && !j.joinTarget && !j.canJoin());
+        published.count=0;revision=0;
+        puts("PASS: original join behavior, full-server highlighting at five sizes, missing and unknown maps, double clicks and refresh confirmation");
+    }
+    preview.select(L"");preview.mapped.store(nullptr);
+}
+int main(int argc,char** argv){
     using namespace ServerPlus;
     using namespace GroupLevel;
+    if(argc==2 && !strcmp(argv[1],"--join")){joinTest();return 0;}
     static Sheet sample;
     sample.count=1;
     auto& r=sample.rows[0];r.ip=0xc0000201;r.port=27015;r.live=1;
@@ -214,39 +307,7 @@ int main(){
     filters.sheet.magic=cachedMagic;choose(8);assert(!filters.count);
     choose(0);assert(filters.count==9);
     puts("PASS: nine picker options, exact mode vs search, combined filters and cached rows");
-    {
-        static Panel j;
-        j.active=true;j.sheet.count=2;j.version=revision.load();
-        for(int i=0;i<2;i++){
-            Row& row=j.sheet.rows[i];row.ip=0xc0000201;row.port=27015+i;row.live=1;
-        }
-        j.rebuild();j.dispatch(5,rowId);
-        char cmd[64]{};
-        phase=Queued;j.dispatch(5,joinId);
-        assert(j.joinTarget && !j.joinPressed && !j.connectCommand(cmd));
-        phase=Updating;j.dispatch(5,waitJoinId);
-        assert(!j.joinPressed && !j.doubleJoin);
-        j.dispatch(5,rowId+1);assert(!j.joinTarget);
-        j.dispatch(5,waitJoinId);phase=Failed;j.sync();
-        assert(!j.joinTarget && !j.canJoin());
-        phase=Updating;j.sheet.magic=cachedMagic;j.dispatch(5,waitJoinId);assert(!j.joinTarget);
-        j.sheet.magic=0x44505353;j.dispatch(5,waitJoinId);assert(j.joinTarget);
-        published=j.sheet;++revision;completed=GetTickCount();phase=Ready;
-        assert(!j.canJoin());j.sync();
-        assert(j.canJoin() && j.joinTarget && !j.joinPressed);
-        j.dispatch(5,waitJoinId);assert(!j.joinPressed);
-        j.dispatch(5,rowId+1,true,100);j.dispatch(5,rowId+1,true,150);assert(!j.doubleJoin);
-        j.dispatch(5,joinId);assert(j.joinPressed && j.connectCommand(cmd));
-        assert(!strcmp(cmd,"connect 192.0.2.1:27016"));
-        phase=Updating;j.dispatch(5,waitJoinId);
-        published.rows[1].live=0;++revision;phase=Ready;j.sync();
-        assert(!j.joinTarget && !j.canJoin());
-        phase=Updating;j.dispatch(5,rowId);j.dispatch(5,waitJoinId);
-        published.rows[0].port=27017;++revision;phase=Ready;j.sync();
-        assert(j.selected<0 && !j.joinTarget && !j.canJoin());
-        published.count=0;revision=0;
-        puts("PASS: refresh wait, explicit confirmation, stale lists, failure, switching, offline and missing endpoints");
-    }
+    joinTest();
     static PreviewMemory v{};
     static Panel p;
     preview.mapped.store(&v);phase=Ready;p.active=true;p.sheet.count=2;
@@ -326,6 +387,7 @@ int main(){
     test.dispatch(5,rowId);
     auto& row=test.sheet.rows[0];
     wcscpy_s(row.name,L"Selected");wcscpy_s(row.map,L"Repeated map");wcscpy_s(row.raw,L"c1m1_hotel");
+    test.previewTick();
     wcscpy_s(preview.current,row.raw);auto& info=preview.info;
     wcscpy_s(info.title,L"死亡中心");wcscpy_s(info.source,L"游戏自带");wcscpy_s(info.installed,L"游戏自带");
     wcscpy_s(info.chapter,L"旅馆");
@@ -334,7 +396,7 @@ int main(){
     int englishLines=0;
     auto render=[&](){
         auto button=[&](int,int,int,int id,const wchar_t*){if(id==addonId)link++;};
-        auto text=[&](int x,int y,const wchar_t* s,int){
+        auto text=[&](int x,int y,const wchar_t* s,int,COLORREF){
             if(x==736 && !wcscmp(s,L"旅馆"))assert(y==330);
             if(x==736 && !wcscmp(s,L"Dead Center - Hotel")){assert(y==354);++englishLines;}
             if(x==736 && !wcscmp(s,L"白森林 [2/4]"))whiteForest++;
@@ -352,7 +414,7 @@ int main(){
     wcscpy_s(info.url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=6691");
     render();assert(installed==1 && link==1);
     wcscpy_s(row.raw,L"白森林 [2/4]");wcscpy_s(row.map,row.raw);
-    preview.select(row.raw);wcscpy_s(info.title,row.raw);
+    test.previewTick();wcscpy_s(info.title,row.raw);
     wcscpy_s(info.author,L"未提供");wcscpy_s(info.source,L"未找到对应附件");
     wcscpy_s(info.installed,L"安装状态未知");
     render();assert(englishLines==2 && whiteForest==1 && link==1 && missingFields==4);
@@ -383,7 +445,7 @@ int main(){
             for(const RECT& old:rects)assert(!IntersectRect(&both,&old,&here));
             rects.push_back(here);
         };
-        auto text=[&](int x,int y,const wchar_t*,int w){check(x,y,w);};
+        auto text=[&](int x,int y,const wchar_t*,int w,COLORREF){check(x,y,w);};
         auto picture=[&](int x,int y,int w,int h){check(x,y,w);assert(y+h<=size.second);return true;};
         assert(!panel.draw(ox,oy,u,button,text,picture) && buttons.count(openId));
         assert(panel.dispatch(5,openId));int seen=0;
@@ -402,7 +464,7 @@ int main(){
                 for(int pass=0;pass<2;pass++){
                     buttons.clear();rects.clear();
                     assert(panel.draw(ox,oy,u,button,text,picture));
-                    assert(buttons.count(infoId) && buttons.count(joinId)==unsigned(panel.sheet.rows[panel.selected].live));
+                    assert(buttons.count(infoId) && buttons.count(joinId)==unsigned(panel.canJoin()));
                     assert(panel.dispatch(5,infoId));
                 }
             }

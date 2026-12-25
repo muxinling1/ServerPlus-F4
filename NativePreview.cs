@@ -10,11 +10,13 @@ using System.Runtime.InteropServices;
 
 internal static partial class Probe {
     sealed class PreviewWorker {
-        readonly MapCatalog catalog;
+        MapCatalog catalog;
+        readonly object catalogLock=new object();
+        int catalogRevision;
         readonly string prefix;
         readonly CoverCache cache=new CoverCache(48);
         const int Pixels=256*128*4, Size=1024+Pixels;
-        const int EnglishCapacityOffset=1016, EnglishChars=128;
+        const int EnglishCapacityOffset=1016, AvailabilityOffset=1020, EnglishChars=128;
         volatile bool directoryFinished;
         readonly Semaphore network=new Semaphore(2,2);
         internal volatile bool Visible;
@@ -23,7 +25,7 @@ internal static partial class Probe {
             ThreadPool.QueueUserWorkItem(delegate{
                 try{
                     var index=MapCatalog.ParseDirectory(Encoding.UTF8.GetString(MapCatalog.GetPublic(MapCatalog.Guide)));
-                    if(index.Count>40)catalog.remote=index;
+                    if(index.Count>40)lock(catalogLock)catalog.remote=index;
                 }catch(Exception){ /* offline catalog stays available */ }
                 finally{directoryFinished=true;}
             });
@@ -45,7 +47,7 @@ internal static partial class Probe {
             }
         }
         string PictureKey(MapInfo map){
-            return map.Code!="" && catalog.textures.ContainsKey(map.Code)?"vtf:"+map.Code:map.Cover;
+            return map.Code!="" && catalog.textures.ContainsKey(map.Code)?"vtf:"+catalogRevision+":"+map.Code:map.Cover;
         }
         byte[] Picture(MapInfo map){
             string key=PictureKey(map);
@@ -64,18 +66,19 @@ internal static partial class Probe {
             cache.Put(key,result);
             return result;
         }
-        static void Reply(MemoryMappedViewAccessor view,int seq,MapInfo map,string installed,byte[] pixels,int state){
+        static void Reply(MemoryMappedViewAccessor view,int seq,MapInfo map,MapAvailability availability,byte[] pixels,int state){
             if(view.ReadInt32(0)!=seq)return;
             using(var data=new MemoryStream())
             using(var writer=new BinaryWriter(data)){
                 writer.Write(state);
                 FixedText(writer,map.Title,96);FixedText(writer,map.Chapter,80);
                 FixedText(writer,map.Author==""?"未提供":map.Author,80);
-                FixedText(writer,map.Source,56);FixedText(writer,installed,48);
+                FixedText(writer,map.Source,56);FixedText(writer,MapCatalog.InstallLabel(availability,map),48);
                 FixedText(writer,map.Url,80);
                 writer.Flush();byte[] b=data.ToArray();
                 view.Write(128,0);Thread.MemoryBarrier();
                 view.WriteArray(132,b,0,b.Length);
+                view.Write(AvailabilityOffset,(int)availability);
                 if(pixels!=null)view.WriteArray(1024,pixels,0,Pixels);
                 if(view.Capacity>=Size+EnglishChars*2){
                     data.SetLength(0);
@@ -101,16 +104,24 @@ internal static partial class Probe {
                         string raw=Encoding.Unicode.GetString(buf).Split('\0')[0];
                         if(view.ReadInt32(0)!=seq)continue;
                         last=seq;wasOnline=ready;
+                        if(catalog.FilesChanged()){
+                            var updated=new MapCatalog(Environment.CurrentDirectory);
+                            lock(catalogLock){
+                                updated.remote=catalog.remote;
+                                catalog=updated;
+                                catalogRevision++;
+                            }
+                        }
                         var map=catalog.Lookup(raw);
-                        string installed=catalog.InstallLabel(raw,map);
+                        var availability=catalog.Availability(raw,map);
                         string imageKey=PictureKey(map);
                         var hit=cache.Get(imageKey);
                         if(hit!=null){
-                            lock(view)Reply(view,seq,map,installed,hit,2);
+                            lock(view)Reply(view,seq,map,availability,hit,2);
                             continue;
                         }
                         bool pending=imageKey!="" || (!ready && map.Code=="");
-                        lock(view)Reply(view,seq,map,installed,null,pending?1:0);
+                        lock(view)Reply(view,seq,map,availability,null,pending?1:0);
                         if(imageKey=="")continue;
                         Thread.Sleep(175);
                         if(view.ReadInt32(0)!=seq)continue;
@@ -121,14 +132,16 @@ internal static partial class Probe {
                                     if(Stopping || view.ReadInt32(0)!=seq)return;
                                     byte[] remote=null;
                                     try{remote=Picture(map);}catch(Exception){}
-                                    lock(view)Reply(view,seq,map,installed,remote,remote==null?0:2);
+                                    lock(view){
+                                        if(ready==directoryFinished)Reply(view,seq,map,availability,remote,remote==null?0:2);
+                                    }
                                 }catch(ObjectDisposedException){}
                                 finally{network.Release();}
                             });
                         }else{
                             byte[] pixels=null;
                             try{pixels=Picture(map);}catch(Exception){}
-                            lock(view)Reply(view,seq,map,installed,pixels,pixels==null?0:2);
+                            lock(view)Reply(view,seq,map,availability,pixels,pixels==null?0:2);
                         }
                     }
                 }
