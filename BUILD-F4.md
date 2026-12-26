@@ -15,3 +15,13 @@ Core 构建上游对象与资源。Hub 在临时生成源码中接入原生服�
 启动查询助手时，DLL 从宿主可执行文件所在目录推导游戏路径，并把游戏目录设为后台的工作目录。助手可执行文件放在 ServerPlusF4，状态放在同一子目录的 data 下。上游按游戏版本维护的加载逻辑沿用现有兼容要求。
 
 发布版助手依赖 .NET Framework 4.x 的 System.Web.Extensions。打包独立构建产物时，使用 Pack-F4.ps1 -CoreFile <DLL 路径> -HelperFile <EXE 路径>，核心旁需有与该文件对应的测试记录 .sha256。
+
+## 离线测试
+
+```powershell
+.\BuildNative.ps1 -Target Offline -Tools 'E:\BuildTools'
+```
+
+一次运行检查名单、缓存格式、筛选、加入确认、地图更新和原版地图补全。C# 专项检查地图更新续查、网页核对轮转及安装器修复和回滚。每次在 `native-work/out/offline` 下使用独立目录保存模拟名单、安装测试数据和日志。游戏、Steam 和已有名单都无需准备。需要使用 Zig 的链接器时，追加 `-Zig 'E:\Tools\zig.exe'`。
+
+查询助手的离线地图测试见[地图资料测试说明](docs/map-catalog-update.md)。发布需要的联网测试和核心校验记录由 `-Target Tests` 生成。

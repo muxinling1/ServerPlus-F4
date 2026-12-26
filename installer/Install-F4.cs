@@ -55,7 +55,7 @@ internal static class Installer
             foreach (string name in new[] { "left4dead2.exe", @"bin\steam_api.dll", "skeeto.dll" })
                 if (!File.Exists(Path.Combine(gameRoot, name)))
                     throw new InvalidOperationException("所选目录缺少 " + name + "。请核对游戏位置及 Skeeto 安装。");
-            Apply(mode, gameRoot, release);
+            Apply(mode, gameRoot, release, PackageRoot);
             return 0;
         }
         catch (Exception error)
@@ -132,7 +132,7 @@ internal static class Installer
         }
     }
 
-    private static void Apply(string mode, string root, Release release)
+    internal static void Apply(string mode, string root, Release release, string packageRoot)
     {
         string core = Path.Combine(root, "skeeto.dll");
         string runtime = Path.Combine(root, "ServerPlusF4");
@@ -156,8 +156,8 @@ internal static class Installer
 
         EnsureClosed(root);
         bool install = mode == "INSTALL";
-        string newCore = Path.Combine(PackageRoot, @"payload\ServerPlusF4Core.dll");
-        string newQuery = Path.Combine(PackageRoot, "payload", QueryName);
+        string newCore = Path.Combine(packageRoot, @"payload\ServerPlusF4Core.dll");
+        string newQuery = Path.Combine(packageRoot, "payload", QueryName);
         if (install)
         {
             VerifyHash(newCore, release.CoreSha256);
@@ -187,11 +187,15 @@ internal static class Installer
             VerifyHelper(query, currentQuery);
             if (install)
             {
-                string original = Path.Combine(backups, current + ".dll");
-                CopyIfMissing(core, original, current);
-                if (currentQuery != "-")
-                    CopyIfMissing(query, Path.Combine(backups, currentQuery + ".exe"), currentQuery);
-                WriteReceipt(receipt, current + Environment.NewLine + currentQuery);
+                // When repairing a package with its core already in place, keep its pre-install pair.
+                if (current != release.CoreSha256 || !File.Exists(receipt))
+                {
+                    string original = Path.Combine(backups, current + ".dll");
+                    CopyIfMissing(core, original, current);
+                    if (currentQuery != "-")
+                        CopyIfMissing(query, Path.Combine(backups, currentQuery + ".exe"), currentQuery);
+                    WriteReceipt(receipt, current + Environment.NewLine + currentQuery);
+                }
                 ReplacePair(root, core, query, backups, current, currentQuery, newCore, newQuery,
                     release.CoreSha256, release.QuerySha256);
                 Console.WriteLine("已安装 F4 增强服务器列表 V" + release.Version + "。");

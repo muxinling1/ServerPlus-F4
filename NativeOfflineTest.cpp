@@ -20,6 +20,30 @@ inline Result offlineRead(const Row& row){
 #include <vector>
 #include <cstdio>
 
+static void writeSnapshotFixture(){
+    using namespace ServerPlus;
+    static Sheet fixture;
+    fixture.magic=0x44505353;fixture.count=18;
+    wcscpy_s(fixture.stamp,L"01-01 00:00:00");
+    for(unsigned i=0;i<fixture.count;++i){
+        auto& row=fixture.rows[i];
+        row.ip=0xc0000201+i;row.port=27015;row.live=1;row.mode=1;
+        swprintf_s(row.name,L"Offline fixture %u",i+1);
+        wcscpy_s(row.map,L"死亡中心");wcscpy_s(row.raw,L"c1m1_hotel");
+        wcscpy_s(row.players,L"2 / 8");wcscpy_s(row.ping,L"30 ms");
+    }
+    DATA_BLOB input{static_cast<DWORD>(offsetof(Sheet,rows)+fixture.count*sizeof(Row)),
+        reinterpret_cast<BYTE*>(&fixture)},encrypted{};
+    assert(CryptProtectData(&input,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&encrypted));
+    HANDLE file=CreateFileW(serverPlusFile,GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    assert(file!=INVALID_HANDLE_VALUE);
+    DWORD written=0;
+    BOOL ok=WriteFile(file,encrypted.pbData,encrypted.cbData,&written,nullptr);
+    CloseHandle(file);
+    LocalFree(encrypted.pbData);
+    assert(ok && written==encrypted.cbData);
+}
+
 static void toolsTest(){
     using namespace ServerPlus;
     static Panel p;
@@ -456,9 +480,12 @@ int main(int argc,char** argv){
     puts("PASS: bounded retry after empty reply and exact connectstring");
     puts("PASS: selection and refresh reject stale replies");
     static Panel panel;
-    assert(initServerPlusPaths() && readSnapshot());
+    assert(initServerPlusPaths());
+    bool synthetic=argc==2 && !strcmp(argv[1],"--fixture");
+    if(synthetic)writeSnapshotFixture();
+    assert(readSnapshot());
     phase=Ready;completed=GetTickCount();panel.lastFull=GetTickCount();assert(panel.sync());
-    printf("Real snapshot: %u servers, %d pages\n",panel.sheet.count,panel.pages());
+    printf("%s snapshot: %u servers, %d pages\n",synthetic?"Synthetic":"Real",panel.sheet.count,panel.pages());
     int modes[8]{};
     for(unsigned i=0;i<panel.sheet.count;++i)++modes[panel.sheet.rows[i].mode];
     printf("Tags: unknown=%d coop=%d versus=%d realism=%d other=%d\n",modes[0],modes[1],modes[2],modes[3],

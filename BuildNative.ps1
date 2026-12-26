@@ -1,5 +1,6 @@
 param([string]$Tools="$PSScriptRoot\native-work\toolchain",[string]$LiveGame="",[ValidateSet('Core','Hub','Tests','Offline','MapCompare')][string]$Target='Core',[string]$Zig="")
 $ErrorActionPreference='Stop'
+$Tools=(Resolve-Path -LiteralPath $Tools).Path
 $root=Join-Path $PSScriptRoot 'native-work'
 $src=Join-Path $root 'upstream\src\skeeto'
 $vc=Join-Path $Tools 'VC\Tools\MSVC\14.44.35207'
@@ -10,8 +11,13 @@ $rc=Join-Path $sdk 'bin\10.0.26100.0\x64'
 $out=Join-Path $root 'out'
 $obj=Join-Path $root 'obj'
 $probe=$obj
-$isolated=$Target -eq 'MapCompare' -or ($Target -eq 'Hub' -and $Zig)
+$offline=$Target -eq 'Offline'
+$isolated=$offline -or $Target -eq 'MapCompare' -or ($Target -eq 'Hub' -and $Zig)
 if($isolated -and $Zig){$Zig=(Resolve-Path -LiteralPath $Zig).Path}
+if($offline){
+    $out=Join-Path $out ("offline\"+[Guid]::NewGuid().ToString('N'))
+    $probe=$out
+}
 if($Target -eq 'MapCompare'){$probe=Join-Path $obj 'map-compare'}
 if($Target -eq 'Hub' -and $Zig){
     $probe=Join-Path $obj 'map-test'
@@ -19,13 +25,16 @@ if($Target -eq 'Hub' -and $Zig){
 }
 $old=@{}
 foreach($k in 'PATH','LIB','INCLUDE','TMP','TEMP','SERVER_PLUS_F4_TEST_GAME'){ $old[$k]=[Environment]::GetEnvironmentVariable($k) }
-foreach($p in $out,$probe,"$src\obj\cache_host","$root\tmp"){[void][IO.Directory]::CreateDirectory($p)}
+foreach($p in $out,$probe){[void][IO.Directory]::CreateDirectory($p)}
+if(!$offline){
+    foreach($p in "$src\obj\cache_host","$root\tmp"){[void][IO.Directory]::CreateDirectory($p)}
+}
 function Invoke-NativeStep([string]$Tool,[string[]]$Arguments,[string]$Log){
     $file=Join-Path $out $Log
     & $Tool @Arguments *> $file
     if($LASTEXITCODE){
         Get-Content $file -Tail 14
-        throw "Build failed. See $file"
+        throw "Step failed. See $file"
     }
     "OK $Log"
 }
@@ -49,6 +58,26 @@ try{
     $flags+="/I$PSScriptRoot"
     $cl="$bin\cl.exe"
     $baseLibs=@('kernel32.lib','user32.lib','gdi32.lib','winspool.lib','comdlg32.lib','advapi32.lib','shell32.lib','ole32.lib','oleaut32.lib','uuid.lib','odbc32.lib','odbccp32.lib')
+    $libPaths=@("/LIBPATH:$vc\lib\x86","/LIBPATH:$sdk\ucrt\x86","/LIBPATH:$sdk\um\x86")
+    if($offline){
+        $testObject="$out\offline.obj"
+        $testExe="$out\offline.exe"
+        "Offline test output: $out"
+        Invoke-NativeStep $cl ($flags+@('/c',"$PSScriptRoot\NativeOfflineTest.cpp","/Fo$testObject")) 'offline-build.log'
+        $linker="$bin\link.exe"
+        $linkArgs=@()
+        if($Zig){$linker=$Zig;$linkArgs+='lld-link'}
+        $linkArgs+=@('/nologo','/MACHINE:X86','/MANIFEST:NO',"/OUT:$testExe",$testObject)
+        Invoke-NativeStep $linker ($linkArgs+$libPaths+$baseLibs) 'offline-link.log'
+        Push-Location -LiteralPath $out
+        try{
+            Invoke-NativeStep $testExe @('--fixture') 'offline-list.log'
+            Invoke-NativeStep $testExe @('--map-update') 'offline-map-update.log'
+            Invoke-NativeStep $testExe @('--group-maps') 'offline-group-maps.log'
+        }finally{Pop-Location}
+        & "$PSScriptRoot\Build.ps1" -OfflineOutput $out
+        return
+    }
     if($Target -eq 'Core'){
         Invoke-NativeStep $cl ($flags+@('cache_host\skeeto_cache_host.cpp',"/Fo$obj\cache_host.obj",'/Feobj\cache_host\skeeto_cache_host.exe','/link','/LARGEADDRESSAWARE','/MANIFEST:NO')+$baseLibs) 'host.log'
         Invoke-NativeStep "$rc\rc.exe" @('/nologo','/fo',"$obj\skeeto_resources.res",'skeeto_resources.rc') 'resources.log'
@@ -56,13 +85,6 @@ try{
     [xml]$project=Get-Content Skeeto.Core.vcxproj -Raw
     $files=@($project.Project.ItemGroup.ClCompile |ForEach-Object {$_.Include}|Where-Object {$_})
     if($files.Count -lt 200){throw 'Missing compilation units'}
-    if($Target -eq 'Offline'){
-        Invoke-NativeStep $cl ($flags+@('/DSERVER_PLUS_TEST',"$PSScriptRoot\NativeOfflineTest.cpp","/Fo$obj\offline.obj","/Fe$out\offline.exe",'/link','/MANIFEST:NO')+$baseLibs) 'offline-build.log'
-        Set-Location $out
-        & "$out\offline.exe"
-        if($LASTEXITCODE){throw 'Offline checks failed'}
-        return
-    }
     if($Target -eq 'Tests'){
         Set-Location -LiteralPath $out
         Invoke-NativeStep $cl ($flags+@('/DSERVER_PLUS_TEST',"$PSScriptRoot\NativePanelTest.cpp","/Fo$obj\panel_test.obj","/Fe$out\panel_test.exe",'/link','/MANIFEST:NO')+$baseLibs) 'test-build.log'
@@ -115,7 +137,7 @@ try{
         Invoke-NativeStep $cl ($flags+@("/I$PSScriptRoot",'/Icore\ui_main',"/Fo$probe\hub_probe.obj",$copy)) "$name-hub.log"
     }
     $libs=($project.Project.ItemDefinitionGroup.Link.AdditionalDependencies -split ';')|Where-Object {$_ -like '*.lib'}
-    if($isolated){$libs+=@("/LIBPATH:$vc\lib\x86","/LIBPATH:$sdk\ucrt\x86","/LIBPATH:$sdk\um\x86")}
+    if($isolated){$libs+=$libPaths}
     $objects=$files | ForEach-Object {
         $unit=[IO.Path]::GetFileNameWithoutExtension($_)
         if($Target -ne 'Core' -and $unit -eq 'skeeto_mainui_hub'){return Join-Path $probe 'hub_probe.obj'}

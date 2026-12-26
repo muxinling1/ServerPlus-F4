@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.IO.MemoryMappedFiles;
+using System.Web.Script.Serialization;
 
 internal static partial class Probe {
     static void AssertMap(bool ok,string note){
@@ -71,6 +72,39 @@ internal static partial class Probe {
         AssertMap(new MapUpdate(path,read,offline).Index.ContainsKey("ww_m2"),"rollback");
         Console.WriteLine("PASS: daily schedule, manual refresh, resume, failed scan, backup");
     }
+    static void CheckWebsiteRotation(string path){
+        var entries=Enumerable.Range(1,10).Select(n=>new CatalogEntry {
+            Campaign="zone"+n,Title="Example Zone "+n,English="",
+            Codes=new[]{"zone"+n+"_start"},Url="https://www.gamemaps.com/details/"+(80000+n)
+        }).ToList();
+        // A previous cache has the existing directory cursor, but no priority cursor.
+        var cached=new {Directory=entries,SiteCursor=3};
+        File.WriteAllText(Path.Combine(path,"map-index-v1.json"),new JavaScriptSerializer().Serialize(cached));
+        var seen=new List<CatalogEntry>();
+        Func<string,byte[]> page=url=>{
+            var entry=entries.SingleOrDefault(e=>e.Url==url);
+            if(entry==null)throw new IOException("Directory offline");
+            seen.Add(entry);
+            string title=entry==entries[9]?"Unrelated page":entry.Title;
+            return Encoding.UTF8.GetBytes("<title>"+title+"</title> "+entry.Codes[0]+new string(' ',1100));
+        };
+        var current=entries.Take(6).Select(e=>e.Codes[0]).ToArray();
+        var now=DateTime.UtcNow;
+        var all=new HashSet<CatalogEntry>();
+        for(int round=0;round<2;++round){
+            var updater=new MapUpdate(path,(order,p,ids)=>new WorkshopQuery.Batch(),page);
+            seen.Clear();
+            updater.Run(now.AddMinutes(round),current);
+            AssertMap(seen.Count==5 && seen.Count(e=>current.Contains(e.Codes[0]))==3,"bounded current and directory review");
+            all.UnionWith(seen);
+            if(round==1){
+                AssertMap(all.Count==entries.Count,"both review cursors resume after reopening");
+                AssertMap(updater.Index[entries[5].Codes[0]].Url==entries[5].Url,"sixth current map gets its link");
+                AssertMap(updater.Index[entries[9].Codes[0]].Url=="","unverified link stays hidden");
+            }
+        }
+        Console.WriteLine("PASS: limited website budget with rotation through current maps and the directory");
+    }
     static void CheckPreview(string folder){
         string name=@"Local\ServerPlus13.mapcheck."+Guid.NewGuid().ToString("N")+".";
         using(var mm=MemoryMappedFile.CreateNew(name+"preview",132868+20+1024*288))
@@ -118,6 +152,7 @@ internal static partial class Probe {
         try{
             Environment.CurrentDirectory=args[0];
             CheckRules();CheckSchedule(root);
+            CheckWebsiteRotation(Directory.CreateDirectory(Path.Combine(root,"sites")).FullName);
             CheckPreview(Directory.CreateDirectory(Path.Combine(root,"ipc")).FullName);
             return 0;
         }catch(Exception ex){Console.WriteLine(ex);return 1;}

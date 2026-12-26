@@ -11,7 +11,7 @@ internal static partial class Probe {
     sealed class MapUpdate {
         internal sealed class State {
             public long LastAttempt,LastSuccess,Window;
-            public int NewPage=1,UpdatedPage=1,ReviewCursor,SiteCursor;
+            public int NewPage=1,UpdatedPage=1,ReviewCursor,SiteCursor,PrioritySiteCursor;
             public List<CatalogEntry> Directory=new List<CatalogEntry>();
             public Dictionary<string,WorkshopItem> Items=new Dictionary<string,WorkshopItem>();
             public List<ulong> Missing=new List<ulong>();
@@ -42,7 +42,7 @@ internal static partial class Probe {
                 if(!info.Exists || info.Length>MaxBytes)return null;
                 var data=json.Deserialize<State>(File.ReadAllText(file,Encoding.UTF8));
                 if(data==null || data.Directory==null || data.Items==null || data.Missing==null || data.Pending==null ||
-                   data.NewPage<0 || data.UpdatedPage<0 || data.ReviewCursor<0 || data.SiteCursor<0 ||
+                   data.NewPage<0 || data.UpdatedPage<0 || data.ReviewCursor<0 || data.SiteCursor<0 || data.PrioritySiteCursor<0 ||
                    data.Items.Count>10000 || data.Directory.Count>5000 ||
                    data.Items.Any(p=>p.Value==null || p.Key!=p.Value.Id.ToString() || p.Value.Children==null ||
                        p.Value.Children.Length>1024 || p.Value.Title==null || p.Value.Body==null || p.Value.Tags==null) ||
@@ -133,6 +133,13 @@ internal static partial class Probe {
                 label.Equals(book.English,StringComparison.OrdinalIgnoreCase) ||
                 (book.Campaign.Equals("atc2longdeadroad",StringComparison.OrdinalIgnoreCase) && label=="漫长死路");
         }
+        static CatalogEntry[] NextSites(CatalogEntry[] sites,int limit,ref int cursor){
+            if(sites.Length==0){cursor=0;return sites;}
+            int start=cursor%sites.Length;
+            var batch=sites.Skip(start).Concat(sites.Take(start)).Take(limit).ToArray();
+            cursor=(start+batch.Length)%sites.Length;
+            return batch;
+        }
         void Review(State data,string[] currentMaps){
             // First verify the current server list, then the next batch from
             // the cross-checked directories. A missing dependency blocks links.
@@ -150,9 +157,13 @@ internal static partial class Probe {
                 data.Pending.RemoveAll(id=>data.Items.ContainsKey(id.ToString()) || data.Missing.Contains(id));
             }
             var sites=data.Directory.Where(e=>e.Id==0 && e.Url.Contains("gamemaps.com")).ToArray();
-            if(data.SiteCursor>=sites.Length)data.SiteCursor=0;
-            foreach(var item in priority.Where(e=>e.Id==0 && e.Url.Contains("gamemaps.com"))
-                .Concat(sites.Skip(data.SiteCursor).Take(3)).Distinct().Take(5)){
+            var currentSites=sites.Intersect(priority).ToArray();
+            var otherSites=sites.Except(currentSites).ToArray();
+            // Keep part of each round for the directory even when the current list is long.
+            const int siteLimit=5;
+            var currentBatch=NextSites(currentSites,Math.Max(3,siteLimit-otherSites.Length),ref data.PrioritySiteCursor);
+            var otherBatch=NextSites(otherSites,siteLimit-currentBatch.Length,ref data.SiteCursor);
+            foreach(var item in currentBatch.Concat(otherBatch)){
                 try{
                     var html=Encoding.UTF8.GetString(fetch(item.Url));
                     if(html.Length<1000 || html.IndexOf("</title>",StringComparison.OrdinalIgnoreCase)<0)
@@ -161,7 +172,6 @@ internal static partial class Probe {
                 }
                 catch(Exception){data.SitePending=true;}
             }
-            data.SiteCursor+=3;
         }
         internal Status Run(DateTime now,string[] currentMaps){
             state.LastAttempt=now.Ticks;
