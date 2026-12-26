@@ -38,6 +38,7 @@ $upstream=Join-Path $PSScriptRoot 'native-work\upstream'
 Copy-Item -LiteralPath (Join-Path $upstream 'LICENSE') -Destination $package
 Copy-Item -LiteralPath (Join-Path $upstream 'README.md') -Destination (Join-Path $package 'UPSTREAM-NOTICE.md')
 $managed='Browser','Probe','Lists','MapCatalog','Details','Campaigns','CampaignLibrary','Covers','Refresh','Snapshot','BrowseTools','MenuWindow','NativeCapture','NativePreview','ServerRules','MissingReplies','FirstScreen','CoverCache'
+$managed+=@('WorkshopQuery','WorkshopCatalog','MapUpdate')
 $native='GroupLevel','GroupMaps','NativePaths','NativeFavorites','NativeInput','NativePanel','NativePreview','NativeSnapshot','PreviewPaint'
 $files=@($managed | ForEach-Object {"$_.cs"})
 $files+=@($native | ForEach-Object {"$_.h"})

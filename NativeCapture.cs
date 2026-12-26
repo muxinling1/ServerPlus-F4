@@ -32,13 +32,17 @@ internal static partial class Probe {
 #endif
                 var loading=System.Threading.Tasks.Task.Factory.StartNew(()=>new MapCatalog(Environment.CurrentDirectory));
                 PreviewWorker preview=null;
+                using(var workshop=new WorkshopQuery()){
                 OnGroups=groups=>{
                     string next=Snapshot.Scope(groups);
                     bool first=scope==null;
                     if(next!=scope){scope=next;known.Clear();order.Clear();misses.Clear();}
                     cacheScope=FirstScreen.Scope(next);
                     if(first && FirstScreen.Restore(path,cacheScope))cached.Set();
-                    if(preview==null){preview=new PreviewWorker(loading.Result,prefix);preview.Start();}
+                    if(preview==null){
+                        preview=new PreviewWorker(loading.Result,prefix);
+                        preview.Start(workshop,Path.GetDirectoryName(path));
+                    }
                 };
                 Publish=(items,total,ok,fail)=>{foreach(var e in items)batch[e.Key]=e;};
                 RoundComplete=code=>{
@@ -53,6 +57,7 @@ internal static partial class Probe {
                         known[e.Key]=e;
                     }
                     var catalog=loading.Result;
+                    preview.SetRows(order.Select(key=>known[key].Map).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
                     byte[] liveSheet;
                     using(var data=new MemoryStream())
                     using(var writer=new BinaryWriter(data)){
@@ -85,18 +90,22 @@ internal static partial class Probe {
                             if(cmd==WaitHandle.WaitTimeout){
                                 if(preview.Visible)idle.Restart();
                                 SteamAPI_RunCallbacks();
+                                workshop.Pump();
                                 if(rules!=null)rules.Pump(batch);
                                 continue;
                             }
                             if(cmd==0)break;
+                            if(cmd==1)workshop.Interrupt();
                             batch.Clear();rediscover=cmd==1;wake.Set();return;
                         }
                     }
+                    workshop.Interrupt();
                     Stopping=true;
                 };
                 int result;
                 do{result=Execute(new[]{"list"});}while(result==-2 && !Stopping && !owner.HasExited);
                 return Stopping?0:result;
+                }
             }
         }catch(Exception){return 16;}
     }

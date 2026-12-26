@@ -7,6 +7,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 internal static partial class Probe {
     sealed class PreviewWorker {
@@ -18,19 +19,64 @@ internal static partial class Probe {
         const int Pixels=256*128*4, Size=1024+Pixels;
         const int EnglishCapacityOffset=1016, AvailabilityOffset=1020, EnglishChars=128;
         const int GroupOffset=Size+EnglishChars*2, GroupBytes=516;
-        volatile bool directoryFinished;
+        const int CatalogOffset=GroupOffset+GroupBytes, CatalogSize=20+1024*288;
+        volatile string[] rows=new string[0];
+        MapUpdate updater;
+        Task<MapUpdate.Status> updating;
         readonly Semaphore network=new Semaphore(2,2);
         internal volatile bool Visible;
         public PreviewWorker(MapCatalog c,string p){catalog=c;prefix=p;}
-        public void Start(){
-            ThreadPool.QueueUserWorkItem(delegate{
-                try{
-                    var index=MapCatalog.ParseDirectory(Encoding.UTF8.GetString(MapCatalog.GetPublic(MapCatalog.Guide)));
-                    if(index.Count>40)lock(catalogLock)catalog.remote=index;
-                }catch(Exception){ /* offline catalog stays available */ }
-                finally{directoryFinished=true;}
-            });
+        public void Start(WorkshopQuery workshop,string folder){
+            updater=new MapUpdate(folder,workshop.Read,MapCatalog.GetPublic);
+            catalog.online=updater.Index;
             var worker=new Thread(Loop);worker.IsBackground=true;worker.Start();
+        }
+        public void SetRows(string[] maps){rows=maps;}
+        void PublishLabels(MemoryMappedViewAccessor view,string[] maps){
+            using(var data=new MemoryStream())
+            using(var writer=new BinaryWriter(data)){
+                foreach(string raw in maps){
+                    FixedText(writer,raw,48);
+                    FixedText(writer,catalog.Lookup(raw).Label,96);
+                }
+                var bytes=data.ToArray();
+                int next=unchecked((view.ReadInt32(CatalogOffset+12)&~1)+2);
+                if(next==0)next=2;
+                view.Write(CatalogOffset+12,next-1);
+                Thread.MemoryBarrier();
+                view.WriteArray(CatalogOffset+20,bytes,0,bytes.Length);
+                view.Write(CatalogOffset+16,maps.Length);
+                Thread.MemoryBarrier();
+                view.Write(CatalogOffset+12,next);
+            }
+        }
+        string[] publishedRows;
+        bool UpdateCatalog(MemoryMappedViewAccessor view){
+            if(updater==null || view.Capacity<CatalogOffset+CatalogSize)return false;
+            var current=rows;
+            bool changed=false;
+            if(updating!=null && updating.IsCompleted){
+                var status=updating.IsFaulted || updating.IsCanceled?MapUpdate.Status.Failed:updating.Result;
+                if(updating.IsFaulted)GC.KeepAlive(updating.Exception);
+                updating=null;
+                if(status!=MapUpdate.Status.Failed){
+                    catalog.online=updater.Index;
+                    changed=true;
+                }
+                view.Write(CatalogOffset+8,(int)status);
+            }
+            if(changed || publishedRows!=current){
+                PublishLabels(view,current);
+                publishedRows=current;
+            }
+            int request=view.ReadInt32(CatalogOffset);
+            bool manual=request!=view.ReadInt32(CatalogOffset+4);
+            if(updating==null && (manual || (current.Length!=0 && Visible && updater.Due(DateTime.UtcNow)))){
+                view.Write(CatalogOffset+8,(int)MapUpdate.Status.Updating);
+                if(manual)view.Write(CatalogOffset+4,request);
+                updating=Task.Factory.StartNew(()=>updater.Run(DateTime.UtcNow,current));
+            }
+            return changed;
         }
         static byte[] Raster(Image src){
             using(var image=new Bitmap(256,128,PixelFormat.Format32bppArgb)){
@@ -94,13 +140,14 @@ internal static partial class Probe {
             try{
                 using(var mm=MemoryMappedFile.OpenExisting(prefix+"preview"))
                 using(var view=mm.CreateViewAccessor(0,PreviewSize(mm))){
-                    int last=0;bool wasOnline=false;
+                    int last=0;
+                    if(view.Capacity>=CatalogOffset+CatalogSize)view.Write(CatalogOffset+8,0);
                     while(!Stopping){
                         Thread.Sleep(90);
                         Visible=unchecked((uint)(Environment.TickCount-view.ReadInt32(4)))<3000;
+                        if(UpdateCatalog(view))last=0;
                         int seq=view.ReadInt32(0);
-                        if(!Visible || seq==0 || (seq==last && directoryFinished==wasOnline))continue;
-                        bool ready=directoryFinished;
+                        if(!Visible || seq==0 || seq==last)continue;
                         byte[] buf=new byte[96];view.ReadArray(8,buf,0,buf.Length);
                         string raw=Encoding.Unicode.GetString(buf).Split('\0')[0];
                         string campaign="",title="";
@@ -113,11 +160,12 @@ internal static partial class Probe {
                             chapter=BitConverter.ToInt32(group,512);
                         }
                         if(view.ReadInt32(0)!=seq)continue;
-                        last=seq;wasOnline=ready;
+                        last=seq;
                         if(catalog.FilesChanged()){
                             var updated=new MapCatalog(Environment.CurrentDirectory);
                             lock(catalogLock){
                                 updated.remote=catalog.remote;
+                                updated.online=catalog.online;
                                 catalog=updated;
                                 catalogRevision++;
                             }
@@ -130,7 +178,7 @@ internal static partial class Probe {
                             lock(view)Reply(view,seq,map,availability,hit,2);
                             continue;
                         }
-                        bool pending=imageKey!="" || (!ready && map.Code=="");
+                        bool pending=imageKey!="";
                         lock(view)Reply(view,seq,map,availability,null,pending?1:0);
                         if(imageKey=="")continue;
                         Thread.Sleep(175);
@@ -143,7 +191,7 @@ internal static partial class Probe {
                                     byte[] remote=null;
                                     try{remote=Picture(map);}catch(Exception){}
                                     lock(view){
-                                        if(ready==directoryFinished)Reply(view,seq,map,availability,remote,remote==null?0:2);
+                                        Reply(view,seq,map,availability,remote,remote==null?0:2);
                                     }
                                 }catch(ObjectDisposedException){}
                                 finally{network.Release();}
@@ -160,6 +208,7 @@ internal static partial class Probe {
         static int PreviewSize(MemoryMappedFile mapping){
             using(var header=mapping.CreateViewAccessor(0,1024)){
                 uint capacity=header.ReadUInt32(EnglishCapacityOffset);
+                if(capacity==0x20080)return CatalogOffset+CatalogSize;
                 if(capacity==0x10080)return GroupOffset+GroupBytes;
                 return capacity==EnglishChars?GroupOffset:Size;
             }

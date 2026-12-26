@@ -139,6 +139,7 @@ inline const wchar_t* const intervalFile=serverPlusInterval;
 #endif
 struct Bridge {
     HANDLE process=nullptr,events[5]{};
+    std::atomic<bool> running{false};
     DWORD started=0;
     bool init(){
         const wchar_t* labels[]={L"state",L"full",L"done",L"stop",L"cached"};
@@ -150,6 +151,7 @@ struct Bridge {
         return true;
     }
     void stop(){
+        running=false;
         if(initServerPlusPaths()){
             setting.pump(intervalFile);
             favorites.pump();
@@ -170,7 +172,7 @@ struct Bridge {
         swprintf_s(args,L"\"%s\" --live %lu",serverPlusHelper,GetCurrentProcessId());
         STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
         if(!CreateProcessW(serverPlusHelper,args,nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,serverPlusGame,&si,&pi))return false;
-        CloseHandle(pi.hThread);process=pi.hProcess;return true;
+        CloseHandle(pi.hThread);process=pi.hProcess;running=true;return true;
     }
     void finish(int code){
         errorCode=code;completed=GetTickCount();phase=code?Failed:Ready;
@@ -182,6 +184,7 @@ struct Bridge {
         }
         setting.pump(intervalFile);
         favorites.pump();
+        if(process && WaitForSingleObject(process,0)==WAIT_OBJECT_0)running=false;
         int cmd=command.exchange(0);
         if(cmd){
             started=GetTickCount();phase=Updating;

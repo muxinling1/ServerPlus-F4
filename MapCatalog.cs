@@ -210,6 +210,14 @@ internal sealed partial class MapCatalog {
            Alias(title)=="广州增城Lv8.06" && chapter>=1 && chapter<=5 &&
            Alias(input)=="广州增城重置版["+chapter+"/5]")
             map=Lookup("zc1_m"+chapter);
+        MapInfo groupMatch;
+        if(map.Source=="未找到对应附件" && chapter>0 &&
+           online.TryGetValue("@group:"+campaign+":"+chapter,out groupMatch) &&
+           (!progress.Success || groupMatch.Title.EndsWith("["+chapter+"/"+progress.Groups[2].Value+"]")) &&
+           SameVersion(title,groupMatch.Title) && !ambiguous.Contains(groupMatch.MapCode)){
+            if(input=="" || input.Contains("\uFFFD") || input.Contains("[") ||
+               input.Equals(groupMatch.MapCode,StringComparison.OrdinalIgnoreCase))map=groupMatch;
+        }
         if(map.Source!="未找到对应附件"){
             if(map.Chapter!="" || chapter==0 || map.Title.EndsWith("]"))return map;
             map=map.Copy();
@@ -249,6 +257,13 @@ internal sealed partial class MapCatalog {
         // The 32-byte Steam map field can hold only 31 UTF-8 bytes before its terminator.
         if(code=="异世界之旅 mysterious worl" || Regex.IsMatch(code,@"^(异世界之旅( mysterious world tour)?|mysterious world tour)(\s*\[\d+/\d+\])?$",RegexOptions.IgnoreCase))
             return new MapInfo{Title="异世界之旅",EnglishName="Mysterious World Tour",Author="牛肉面、烈锋",Source="创意工坊 · 按标题匹配",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=2627011708"};
+        var current=online;
+        if(!code.StartsWith("@") && current.TryGetValue(code,out info))return info;
+        if(progress.EndsWith("]") && current.TryGetValue("@chapter:"+progress,out info)){
+            if(ambiguous.Contains(info.MapCode))return new MapInfo{Title=code,Source="本地多个附件重名，来源待确认"};
+            MapInfo local;
+            return maps.TryGetValue(info.MapCode,out local)?local:info;
+        }
         if(!code.StartsWith("@") && remote.TryGetValue(code,out info))return info;
         if(progress.EndsWith("]") && remote.TryGetValue("@chapter:"+progress,out info)){
             if(ambiguous.Contains(info.MapCode))return new MapInfo{Title=code,Source="本地多个附件重名，来源待确认"};

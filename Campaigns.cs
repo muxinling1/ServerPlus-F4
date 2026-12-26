@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 
 internal sealed partial class MapCatalog {
     internal const string Guide="https://steamcommunity.com/sharedfiles/filedetails/?id=2822676401&l=english";
+    internal const string ChineseDirectory="https://zhrradiant.com/tools/map-list";
+    internal const string CodeTable="https://gist.githubusercontent.com/zombie110year/18476a847f87b88b399756e75ca29d56/raw/mapnames.toml";
     internal readonly Dictionary<string,byte[]> textures=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
     internal volatile Dictionary<string,MapInfo> remote=Fallback();
     static Dictionary<string,MapInfo> Fallback(){
@@ -20,11 +22,13 @@ internal sealed partial class MapCatalog {
         return index;
     }
     internal static byte[] GetPublic(string url){
-        if(url!=Guide && !Regex.IsMatch(url,@"^https://images\.steamusercontent\.com/ugc/\d+/[a-fA-F0-9]+/$"))throw new InvalidDataException();
+        if(url!=Guide && url!=ChineseDirectory && url!=CodeTable &&
+           !Regex.IsMatch(url,@"^https://(?:images\.steamusercontent\.com/ugc/\d+/[a-fA-F0-9]+/|www\.gamemaps\.com/details/\d{1,20})$"))
+            throw new InvalidDataException();
         // Only the fixed guide and validated HTTPS image paths reach this process.
         var start=new System.Diagnostics.ProcessStartInfo{
             FileName=Path.Combine(Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Sysnative") : Environment.SystemDirectory,"curl.exe"),
-            Arguments="-q --silent --fail --proto =https --connect-timeout 7 --max-time 18 --max-filesize 4194304 --url \""+url+"\"",
+            Arguments="-q --silent --fail --proto =https --connect-timeout 7 --max-time 25 --max-filesize 8388608 --url \""+url+"\"",
             CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true
         };
         using(var process=System.Diagnostics.Process.Start(start))
@@ -32,7 +36,7 @@ internal sealed partial class MapCatalog {
         using(var data=new MemoryStream()){
             byte[] buf=new byte[16384];int n;
             while((n=stream.Read(buf,0,buf.Length))>0){
-                if(data.Length+n>4194304)throw new InvalidDataException();
+                if(data.Length+n>8388608)throw new InvalidDataException();
                 data.Write(buf,0,n);
             }
             if(!process.WaitForExit(2000) || process.ExitCode!=0)throw new IOException("Steam request failed");

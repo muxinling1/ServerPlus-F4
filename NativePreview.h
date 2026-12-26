@@ -14,6 +14,11 @@ struct GroupHint {
     wchar_t campaign[128],title[128];
     int chapter;
 };
+struct CatalogLabel { wchar_t raw[48],label[96]; };
+struct CatalogMemory {
+    volatile LONG request,ack,status,revision,count;
+    CatalogLabel rows[1024];
+};
 struct PreviewMemory {
     volatile LONG request;
     volatile LONG heartbeat;
@@ -26,11 +31,13 @@ struct PreviewMemory {
     BYTE rgba[256*128*4];
     wchar_t englishName[128];
     GroupHint group;
+    CatalogMemory catalog;
 };
 static_assert(offsetof(PreviewMemory,response)==128 && offsetof(PreviewMemory,englishCapacity)==1016 &&
     offsetof(PreviewMemory,availability)==1020 &&
     offsetof(PreviewMemory,rgba)==1024 && offsetof(PreviewMemory,englishName)==1024+256*128*4 &&
-    offsetof(PreviewMemory,group)==132352 && sizeof(GroupHint)==516,"preview IPC layout");
+    offsetof(PreviewMemory,group)==132352 && sizeof(GroupHint)==516 &&
+    offsetof(PreviewMemory,catalog)==132868 && sizeof(CatalogLabel)==288,"preview IPC layout");
 inline bool validLink(const wchar_t* url){
     if(!wcscmp(url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=2822676401&l=english"))return true;
     const wchar_t* prefixes[]={L"https://steamcommunity.com/sharedfiles/filedetails/?id=",L"https://www.gamemaps.com/details/"};
@@ -65,7 +72,7 @@ struct Preview {
         if(!view){CloseHandle(file);file=nullptr;return;}
         InterlockedExchange(&view->request,0);
         InterlockedExchange(&view->response,0);
-        view->englishCapacity=0x10080;
+        view->englishCapacity=0x20080;
         mapped.store(view);
     }
     void stop(){

@@ -248,6 +248,29 @@ int main(int argc,char** argv){
     } list;
     auto get=[&](){auto x=lookup(&list,&keys,r);return x.valid()?x.difficulty:0;};
     auto a=list.e[0].n,b=list.e[1].n;
+    if(argc==2 && !strcmp(argv[1],"--map-update")){
+        static PreviewMemory memory{};
+        static Panel maps;
+        maps.active=true;maps.sheet.count=2;
+        preview.mapped.store(&memory);bridge.running=true;
+        wcscpy_s(maps.sheet.rows[0].raw,L"atc2m1_road");
+        wcscpy_s(maps.sheet.rows[1].raw,L"atc2m2_orchard");
+        assert(maps.dispatch(5,updateMapsId) && memory.catalog.request==1 && command.load()==0);
+        assert(maps.dispatch(5,updateMapsId) && memory.catalog.request==1);
+        auto& fields=memory.catalog;
+        fields.ack=1;fields.status=1;fields.revision=1;fields.count=1;
+        wcscpy_s(fields.rows[0].raw,L"atc2m1_road");
+        wcscpy_s(fields.rows[0].label,L"漫长死路 [1/5]");
+        maps.updateLabels(false);assert(!*maps.sheet.rows[0].map);
+        fields.revision=2;fields.status=2;
+        assert(maps.updateLabels(false) && maps.mapState==2 && !wcscmp(maps.sheet.rows[0].map,fields.rows[0].label));
+        assert(!*maps.sheet.rows[1].map && !maps.updateLabels(false));
+        assert(maps.dispatch(5,updateMapsId) && fields.request==2);
+        fields.ack=2;fields.status=3;
+        assert(maps.updateLabels(false) && maps.mapState==3 && *maps.sheet.rows[0].map);
+        puts("PASS: map update request, no duplicate, atomic label change and failed retry");
+        return 0;
+    }
     if(argc==2 && !strcmp(argv[1],"--group-maps")){
         static Panel panel;
         static PreviewMemory memory;
@@ -433,7 +456,9 @@ int main(int argc,char** argv){
     puts("PASS: bounded retry after empty reply and exact connectstring");
     puts("PASS: selection and refresh reject stale replies");
     static Panel panel;
-    assert(readSnapshot());phase=Ready;completed=GetTickCount();panel.lastFull=GetTickCount();assert(panel.sync());    printf("Real snapshot: %u servers, %d pages\n",panel.sheet.count,panel.pages());
+    assert(initServerPlusPaths() && readSnapshot());
+    phase=Ready;completed=GetTickCount();panel.lastFull=GetTickCount();assert(panel.sync());
+    printf("Real snapshot: %u servers, %d pages\n",panel.sheet.count,panel.pages());
     int modes[8]{};
     for(unsigned i=0;i<panel.sheet.count;++i)++modes[panel.sheet.rows[i].mode];
     printf("Tags: unknown=%d coop=%d versus=%d realism=%d other=%d\n",modes[0],modes[1],modes[2],modes[3],
@@ -545,7 +570,7 @@ int main(int argc,char** argv){
         for(int i=0;i<panel.pages();i++){
             assert(panel.page==i);buttons.clear();rects.clear();
             assert(panel.draw(ox,oy,u,button,text,picture));
-            assert(buttons.count(offlineId));assert(buttons.count(backId) && buttons.count(prevId) && buttons.count(nextId) && buttons.count(reloadId));
+            assert(buttons.count(offlineId) && buttons.count(updateMapsId));assert(buttons.count(backId) && buttons.count(prevId) && buttons.count(nextId) && buttons.count(reloadId));
             for(int j=0;j<perPage;j++)if(buttons.count(rowId+j)){
                 assert(panel.dispatch(5,rowId+j));assert(panel.selected==panel.view[seen++]);
             }

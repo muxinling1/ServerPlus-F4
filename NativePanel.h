@@ -14,6 +14,7 @@ constexpr int recentId=567,infoId=568,offlineId=569;
 constexpr int headWidth=228, gap=24, lastButtonX=28+3*(headWidth+gap);
 constexpr int perPage=8, rowId=770,starId=781;
 constexpr int searchId=560,clearId=561,onlyId=562,fullId=563,emptyId=564,playersId=565,pingId=566;
+constexpr int updateMapsId=559;
 static_assert(4*headWidth+3*gap==984,"server hub width");
 struct Panel {
     bool active=false,choosingMode=false;
@@ -37,6 +38,7 @@ struct Panel {
     Endpoint joinTarget=0;
     Endpoint detailTarget=0;
     unsigned detailVersion=0;
+    LONG mapRevision=0,mapState=0;
     bool joinPressed=false;
     unsigned pendingVersion=0;
     int ruleMode=0,ruleDifficulty=0;
@@ -254,6 +256,36 @@ struct Panel {
             !memcmp(&preview.group,&groupMaps[selected],sizeof(GroupHint));
     }
     int pages() const {return count?(count+perPage-1)/perPage:1;}
+    bool updateLabels(bool fresh){
+        auto view=preview.mapped.load();
+        if(!view)return false;
+        auto& data=view->catalog;
+        LONG state=data.request!=data.ack?1:data.status;
+        if(state==1 && !busy() && !bridge.running.load())state=3;
+        bool changed=state!=mapState;
+        mapState=state;
+        LONG stamp=data.revision;
+        if(!stamp || stamp%2 || (!fresh && stamp==mapRevision))return changed;
+        LONG size=data.count;
+        if(size<0 || size>1024)return changed;
+        static CatalogLabel labels[1024];
+        MemoryBarrier();
+        memcpy(labels,data.rows,sizeof(CatalogLabel)*size);
+        MemoryBarrier();
+        if(data.revision!=stamp)return changed;
+        for(int i=0;i<size;i++){
+            auto& label=labels[i];
+            if(!clean(label.raw) || !clean(label.label))continue;
+            for(auto& ch:label.label){if(!ch)break;if(ch==L'·')ch=L'-';}
+            for(unsigned j=0;j<sheet.count;j++){
+                auto& row=sheet.rows[j];
+                if(!_wcsicmp(row.raw,label.raw))wcscpy_s(row.map,label.label);
+            }
+        }
+        if(!fresh && stamp!=mapRevision)detailTarget=0;
+        mapRevision=stamp;
+        return true;
+    }
     bool sync(){
         int state=phase.load();
         bool changed=observed!=state;
@@ -264,6 +296,7 @@ struct Panel {
         bool load=!gotStars && favorites.loaded.load();
         if(load){stars=favorites.state;gotStars=true;}
         bool fresh=takeSnapshot(sheet,version);
+        bool mapsChanged=updateLabels(fresh);
         if(fresh){modeStart=GetTickCount();modePass=0;memset(groupMaps,0,sizeof(groupMaps));}
         // One pass per snapshot plus two bounded retries for late native entries.
         static const DWORD delays[]={0,1500,6000};
@@ -276,13 +309,13 @@ struct Panel {
             if(version==revision.load())enriched=GroupLevel::supplementMaps(sheet,groupMaps);
 #endif
         }
-        if(fresh || load || (enriched && (modeFilter || *query))){
+        if(fresh || load || (enriched && (modeFilter || *query)) || (mapsChanged && *query)){
             rebuild();
             if(!liveSelection())joinTarget=0;
             return true;
         }
         if(enriched)return true;
-        return changed;
+        return changed || mapsChanged;
     }
     bool liveSelection() const {
         return selected>=0 && selected<int(sheet.count) && sheet.magic!=cachedMagic &&
@@ -357,6 +390,16 @@ struct Panel {
             return true;
         }
         if(action==backId){active=false;clearSelection();return true;}
+        if(action==updateMapsId){
+            auto view=preview.mapped.load();
+            if(view && (view->catalog.status!=1 || !bridge.running.load()) &&
+               view->catalog.request==view->catalog.ack){
+                InterlockedIncrement(&view->catalog.request);
+                mapState=1;
+            }
+            if(!busy() && !bridge.running.load())request(false);
+            return true;
+        }
         if(action==autoId){interval=interval==0?30:interval==30?60:0;setting.seconds=interval;return true;}
         if(action==reloadId || action==listId){
             if(request(action==listId) && action==listId)lastFull=GetTickCount();
@@ -399,16 +442,20 @@ struct Panel {
         btn(28,96,76,backId,L"返回");
         btn(112,96,112,reloadId,L"刷新状态");
         btn(232,96,112,listId,L"重查名单");
-        btn(352,96,144,autoId,interval==0?L"自动：关":interval==30?L"自动：30 秒":L"自动：60 秒");
-        if(sheet.magic==cachedMagic)swprintf_s(caption,phase==Failed?L"缓存 %u 台 - 刷新失败":L"缓存 %u 台 - 刷新中",sheet.count);
-        else if(busy())swprintf_s(caption,L"查询中  -  保留 %u 台",sheet.count);
-        else if(phase==Failed)swprintf_s(caption,L"刷新失败 (%d)  -  请稍后重试",errorCode.load());
-        else swprintf_s(caption,L"%u 台  -  %s",sheet.count,wcslen(sheet.stamp)==14?sheet.stamp+6:sheet.stamp);
+        btn(352,96,128,autoId,interval==0?L"自动：关":interval==30?L"自动：30 秒":L"自动：60 秒");
         const wchar_t* chosen=modeFilter==0?L"全部":modeFilter==unknownChoice?L"未知":modeName(modeFilter);
         swprintf_s(modeLabel,L"模式：%s",chosen);
-        btn(504,96,145,modeId,choosingMode?L"收起模式":modeLabel);
-        btn(659,96,146,offlineId,hideOffline?L"显示未响应":L"隐藏未响应");
-        label(817,104,195,caption);
+        btn(488,96,134,modeId,choosingMode?L"收起模式":modeLabel);
+        btn(630,96,132,offlineId,hideOffline?L"显示未响应":L"隐藏未响应");
+        const wchar_t* mapAction=mapState==1?L"更新中…":mapState==2?L"地图已更新":
+            mapState==3?L"重试更新":mapState==4?L"继续更新":mapState==5?L"部分更新":L"更新地图";
+        btn(770,96,112,updateMapsId,mapAction);
+        if(sheet.magic==cachedMagic)swprintf_s(caption,phase==Failed?L"缓存 %u台 失败":L"缓存 %u台",sheet.count);
+        else if(!busy() && phase==Ready)
+            swprintf_s(caption,L"%u台 %s",sheet.count,wcslen(sheet.stamp)==14?sheet.stamp+6:sheet.stamp);
+        else if(busy())swprintf_s(caption,L"查询中 %u台",sheet.count);
+        else if(phase==Failed)swprintf_s(caption,L"查询失败 (%d)",errorCode.load());
+        label(890,104,122,caption);
         if(choosingMode){
             for(int choice=0;choice<=unknownChoice;choice++){
                 const wchar_t* title=choice==0?L"全部":choice==unknownChoice?L"未知":modeName(choice);
