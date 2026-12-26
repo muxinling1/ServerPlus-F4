@@ -2,6 +2,9 @@
 #include "NativeSnapshot.h"
 #include <ctime>
 #include "GroupLevel.h"
+#ifdef SERVER_PLUS_MAP_COMPARE
+#include "MapCompare.h"
+#endif
 namespace ServerPlus {
 constexpr int openId=598, backId=597, prevId=596, nextId=595, reloadId=594;
 constexpr int listId=593,autoId=592,joinId=591;
@@ -263,7 +266,11 @@ struct Panel {
         bool enriched=false;
         if(active && state==Ready && sheet.magic!=cachedMagic && modePass<3 && GetTickCount()-modeStart>=delays[modePass]){
             ++modePass;
+#ifdef SERVER_PLUS_MAP_COMPARE
+            if(version==revision.load())enriched=MapCompare::capture(sheet,version,modePass);
+#else
             enriched=GroupLevel::supplement(sheet);
+#endif
         }
         if(fresh || load || (enriched && (modeFilter || *query))){
             rebuild();

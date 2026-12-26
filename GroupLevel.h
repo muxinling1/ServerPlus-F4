@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 // L4D2 public/matchmaking and tier1/KeyValues.h. Read only, on the engine main thread.
 namespace ServerPlus { namespace GroupLevel {
 struct KV {
@@ -136,53 +137,70 @@ inline Result safeRead(const Row& row){
     }__except(EXCEPTION_EXECUTE_HANDLER){disabled=true;return {};}
 }
 
-// Index only unknown live endpoints. Never call GetGameDetails once per list row.
+// Index live endpoints. Never call GetGameDetails once per list row.
 struct PendingMode {
     char address[32];
     unsigned index;
     int priority,mode;
     bool conflict;
 };
-inline void collectModes(Manager* mgr,Symbols* keys,PendingMode* rows,int n){
+template<class Match>
+inline void collect(Manager* mgr,Symbols* keys,PendingMode* rows,int n,Match match){
     int count=mgr->count();
     if(count<=0 || count>4096)return;
-    const int server=keys->symbol("Server",false),game=keys->symbol("Game",false),mode=keys->symbol("mode",false);
+    const int server=keys->symbol("Server",false),game=keys->symbol("Game",false);
     const int addresses[]={keys->symbol("adrlocal",false),keys->symbol("connectstring",false),keys->symbol("adronline",false)};
     for(int i=0;i<count;i++){
         auto item=mgr->at(i);if(!item)continue;
         auto data=item->details(),sv=find(data,server);
         if(!sv)continue;
-        int m=modeCode(value(find(find(data,game),mode)));
+        auto g=find(data,game);
         for(int k=2;k>=0;k--){
             auto address=value(find(sv,addresses[k]));
             if(!address || !*address || strnlen_s(address,32)>=32)continue;
             auto p=std::lower_bound(rows,rows+n,address,[](const PendingMode& a,const char* b){return strcmp(a.address,b)<0;});
             if(p==rows+n || strcmp(p->address,address) || k+1<p->priority)continue;
-            if(k+1>p->priority){p->priority=k+1;p->mode=0;p->conflict=false;}
-            if(m && p->mode && m!=p->mode)p->conflict=true;
-            if(m)p->mode=m;
+            match(*p,g,k+1);
         }
     }
+}
+inline int indexRows(const Sheet& sheet,PendingMode* rows,bool includeKnown){
+    int n=0;
+    for(unsigned i=0;i<sheet.count && i<1024;i++){
+        const Row& r=sheet.rows[i];
+        if(!r.live || (r.mode && !includeKnown))continue;
+        auto& entry=rows[n++];entry={};entry.index=i;
+        sprintf_s(entry.address,"%u.%u.%u.%u:%u",r.ip>>24,(r.ip>>16)&255,(r.ip>>8)&255,r.ip&255,unsigned(r.port));
+    }
+    std::sort(rows,rows+n,[](const PendingMode& a,const PendingMode& b){return strcmp(a.address,b.address)<0;});
+    return n;
+}
+inline void recordMode(PendingMode& p,KV* game,int priority,int mode){
+    int m=modeCode(value(find(game,mode)));
+    if(priority>p.priority){p.priority=priority;p.mode=0;p.conflict=false;}
+    if(m && p.mode && m!=p.mode)p.conflict=true;
+    if(m)p.mode=m;
+}
+inline bool applyModes(Sheet& sheet,const PendingMode* rows,int n){
+    bool changed=false;
+    for(int i=0;i<n;i++){
+        const auto& p=rows[i];
+        if(!sheet.rows[p.index].mode && p.mode && !p.conflict){
+            sheet.rows[p.index].mode=static_cast<unsigned char>(p.mode);changed=true;
+        }
+    }
+    return changed;
 }
 inline bool fillModes(Sheet& sheet,Manager* mgr,Symbols* keys){
     // Called only on the game thread. Do not retain engine pointers across frames.
     static PendingMode rows[1024];
-    int n=0;
-    for(unsigned i=0;i<sheet.count && i<1024;i++){
-        const Row& r=sheet.rows[i];
-        if(!r.live || r.mode)continue;
-        auto& entry=rows[n++];entry={};entry.index=i;
-        sprintf_s(entry.address,"%u.%u.%u.%u:%u",r.ip>>24,(r.ip>>16)&255,(r.ip>>8)&255,r.ip&255,unsigned(r.port));
-    }
+    int n=indexRows(sheet,rows,false);
     if(!n)return false;
-    std::sort(rows,rows+n,[](const PendingMode& a,const PendingMode& b){return strcmp(a.address,b.address)<0;});
-    collectModes(mgr,keys,rows,n);
-    bool changed=false;
-    for(int i=0;i<n;i++){
-        const auto& p=rows[i];
-        if(p.mode && !p.conflict){sheet.rows[p.index].mode=static_cast<unsigned char>(p.mode);changed=true;}
-    }
-    return changed;
+    const int mode=keys->symbol("mode",false);
+    collect(mgr,keys,rows,n,[mode](PendingMode& p,KV* game,int priority){
+        recordMode(p,game,priority,mode);
+    });
+    return applyModes(sheet,rows,n);
 }
 inline bool supplement(Sheet& sheet){
     if(disabled || !sheet.count || sheet.magic==cachedMagic)return false;

@@ -1,4 +1,4 @@
-param([string]$Tools="$PSScriptRoot\native-work\toolchain",[string]$LiveGame="",[ValidateSet('Core','Hub','Tests','Offline')][string]$Target='Core')
+param([string]$Tools="$PSScriptRoot\native-work\toolchain",[string]$LiveGame="",[ValidateSet('Core','Hub','Tests','Offline','MapCompare')][string]$Target='Core',[string]$Zig="")
 $ErrorActionPreference='Stop'
 $root=Join-Path $PSScriptRoot 'native-work'
 $src=Join-Path $root 'upstream\src\skeeto'
@@ -9,9 +9,12 @@ $bin=Join-Path $vc 'bin\Hostx64\x86'
 $rc=Join-Path $sdk 'bin\10.0.26100.0\x64'
 $out=Join-Path $root 'out'
 $obj=Join-Path $root 'obj'
+$probe=$obj
+if($Target -eq 'MapCompare'){$probe=Join-Path $obj 'map-compare'}
+if($Target -eq 'MapCompare' -and $Zig){$Zig=(Resolve-Path -LiteralPath $Zig).Path}
 $old=@{}
 foreach($k in 'PATH','LIB','INCLUDE','TMP','TEMP','SERVER_PLUS_F4_TEST_GAME'){ $old[$k]=[Environment]::GetEnvironmentVariable($k) }
-foreach($p in $out,$obj,"$src\obj\cache_host","$root\tmp"){[void][IO.Directory]::CreateDirectory($p)}
+foreach($p in $out,$probe,"$src\obj\cache_host","$root\tmp"){[void][IO.Directory]::CreateDirectory($p)}
 function Invoke-NativeStep([string]$Tool,[string[]]$Arguments,[string]$Log){
     $file=Join-Path $out $Log
     & $Tool @Arguments *> $file
@@ -23,17 +26,21 @@ function Invoke-NativeStep([string]$Tool,[string[]]$Arguments,[string]$Log){
 }
 Push-Location $src
 try{
-    $env:PATH="$bin;$rc;$env:PATH"
-    $env:INCLUDE="$vc\include;$inc\ucrt;$inc\shared;$inc\um;$inc\winrt"
-    $env:LIB="$vc\lib\x86;$sdk\ucrt\x86;$sdk\um\x86"
-    $env:TEMP=$env:TMP="$root\tmp"
     $flags=@('/nologo','/utf-8','/std:c++17','/EHsc','/MT','/O2','/W3','/DWIN32','/D_CRT_SECURE_NO_WARNINGS','/Icore','/Iplugin_sdk\include')
-    $flags+="/I$obj"
+    if($Target -eq 'MapCompare'){
+        $flags+=@("/I$vc\include","/I$inc\ucrt","/I$inc\shared","/I$inc\um","/I$inc\winrt")
+    }else{
+        $env:PATH="$bin;$rc;$env:PATH"
+        $env:INCLUDE="$vc\include;$inc\ucrt;$inc\shared;$inc\um;$inc\winrt"
+        $env:LIB="$vc\lib\x86;$sdk\ucrt\x86;$sdk\um\x86"
+        $env:TEMP=$env:TMP="$root\tmp"
+    }
+    $flags+="/I$probe"
     if($Target -eq 'Tests'){
         if(!$LiveGame){throw 'Specify -LiveGame with the Steam game directory'}
         $env:SERVER_PLUS_F4_TEST_GAME=(Resolve-Path -LiteralPath $LiveGame).Path
     }
-    [IO.File]::WriteAllText("$obj\SnapshotPath.h",'#include "NativePaths.h"')
+    [IO.File]::WriteAllText("$probe\SnapshotPath.h",'#include "NativePaths.h"')
     $flags+="/I$PSScriptRoot"
     $cl="$bin\cl.exe"
     $baseLibs=@('kernel32.lib','user32.lib','gdi32.lib','winspool.lib','comdlg32.lib','advapi32.lib','shell32.lib','ole32.lib','oleaut32.lib','uuid.lib','odbc32.lib','odbccp32.lib')
@@ -82,7 +89,7 @@ try{
             if([regex]::Matches($hub,[regex]::Escape($anchor)).Count -ne 1){throw "Unexpected source: $anchor"}
             $hub=$hub.Replace($anchor,$edits[$anchor])
         }
-        $copy=Join-Path $obj 'hub_probe.cpp'
+        $copy=Join-Path $probe 'hub_probe.cpp'
         [IO.File]::WriteAllText($copy,('#define WIN32_LEAN_AND_MEAN'+[char]10+'#include "NativePanel.h"'+[char]10+$hub),[Text.UTF8Encoding]::new($false))
         $service=Get-Content core\ui_main\skeeto_mainui_services.cpp -Raw -Encoding utf8
         $anchor='void MainUiServicesWorkerPump(){'
@@ -90,20 +97,36 @@ try{
         $service=$service.Replace($anchor,$anchor+'ServerPlus::bridge.pump();')
         $service=$service.Replace('void MainUiServicesShutdown(){','void MainUiServicesShutdown(){ServerPlus::bridge.stop();')
         $service=$service.Replace('#include <Windows.h>',('#include <Windows.h>'+[char]10+'#include "NativeSnapshot.h"'))
-        [IO.File]::WriteAllText("$obj\service_probe.cpp",$service,[Text.UTF8Encoding]::new($false))
-        Invoke-NativeStep $cl ($flags+@("/I$PSScriptRoot",'/Icore\ui_main',"/Fo$obj\service_probe.obj","$obj\service_probe.cpp")) 'service.log'
-        Invoke-NativeStep $cl ($flags+@("/I$PSScriptRoot",'/Icore\ui_main',"/Fo$obj\hub_probe.obj",$copy)) 'hub.log'
+        if($Target -eq 'MapCompare'){
+            $name='server-plus-f4-map-compare'
+            $flags+='/DSERVER_PLUS_MAP_COMPARE'
+            $report=Join-Path $out 'map-compare.tsv'
+            [IO.File]::WriteAllText("$probe\MapComparePath.h","inline constexpr wchar_t mapComparePath[]=LR`"($report)`";")
+            $service=$service.Replace('#include "NativeSnapshot.h"',('#include "MapCompare.h"'))
+            $service=$service.Replace('ServerPlus::bridge.pump();','ServerPlus::bridge.pump();ServerPlus::MapCompare::pump();')
+        }
+        [IO.File]::WriteAllText("$probe\service_probe.cpp",$service,[Text.UTF8Encoding]::new($false))
+        Invoke-NativeStep $cl ($flags+@("/I$PSScriptRoot",'/Icore\ui_main',"/Fo$probe\service_probe.obj","$probe\service_probe.cpp")) "$name-service.log"
+        Invoke-NativeStep $cl ($flags+@("/I$PSScriptRoot",'/Icore\ui_main',"/Fo$probe\hub_probe.obj",$copy)) "$name-hub.log"
     }
     $libs=($project.Project.ItemDefinitionGroup.Link.AdditionalDependencies -split ';')|Where-Object {$_ -like '*.lib'}
+    if($Target -eq 'MapCompare'){$libs+=@("/LIBPATH:$vc\lib\x86","/LIBPATH:$sdk\ucrt\x86","/LIBPATH:$sdk\um\x86")}
     $objects=$files | ForEach-Object {
         $unit=[IO.Path]::GetFileNameWithoutExtension($_)
-        if($Target -eq 'Hub' -and $unit -eq 'skeeto_mainui_hub'){$unit='hub_probe'}
-        if($Target -eq 'Hub' -and $unit -eq 'skeeto_mainui_services'){$unit='service_probe'}
+        if($Target -ne 'Core' -and $unit -eq 'skeeto_mainui_hub'){return Join-Path $probe 'hub_probe.obj'}
+        if($Target -ne 'Core' -and $unit -eq 'skeeto_mainui_services'){return Join-Path $probe 'service_probe.obj'}
         Join-Path $obj ($unit+'.obj')
     }
-    Invoke-NativeStep "$bin\link.exe" (@('/nologo','/DLL','/MACHINE:X86','/MANIFEST:NO','/SUBSYSTEM:WINDOWS','/INCREMENTAL:NO',"/OUT:$out\$name.dll","/IMPLIB:$out\$name.lib","$obj\skeeto_resources.res")+$libs+$baseLibs+$objects) "$name-link.log"
+    $linker="$bin\link.exe"
+    $linkArgs=@()
+    if($Target -eq 'MapCompare' -and $Zig){
+        $linker=$Zig
+        $linkArgs+='lld-link'
+    }
+    $linkArgs+=@('/nologo','/DLL','/MACHINE:X86','/MANIFEST:NO','/SUBSYSTEM:WINDOWS','/INCREMENTAL:NO',"/OUT:$out\$name.dll","/IMPLIB:$out\$name.lib","$obj\skeeto_resources.res")
+    Invoke-NativeStep $linker ($linkArgs+$libs+$baseLibs+$objects) "$name-link.log"
     Get-FileHash "$out\$name.dll" |Format-List
 }finally{
     Pop-Location
-    foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}
+    if($Target -ne 'MapCompare'){foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}}
 }

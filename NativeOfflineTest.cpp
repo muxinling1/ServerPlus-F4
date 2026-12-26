@@ -224,17 +224,18 @@ int main(int argc,char** argv){
     struct Keys:Symbols{
         void reg(int)override{} void* alloc(int)override{return nullptr;} void release(void*)override{}
         int symbol(const char* name,bool create)override{
-            assert(!create);const char* names[]={"Game","difficulty","mode","Server","adronline","adrlocal","connectstring","name"};
-            for(int i=0;i<8;i++)if(!strcmp(names[i],name))return i;
+            assert(!create);const char* names[]={"Game","difficulty","mode","Server","adronline","adrlocal","connectstring","name",
+                "campaign","MissionInfo","DisplayTitle","chapter"};
+            for(int i=0;i<_countof(names);i++)if(!strcmp(names[i],name))return i;
             return -1;
         }
     } keys;
     struct Entry:GroupLevel::Server{
-        KV root{},n[8]{};
+        KV root{},n[12]{};
         unsigned long long id()override{return 0;}
         KV* details()override{return &root;}
         Entry(){
-            for(int i=0;i<8;i++){n[i].symbol=i;n[i].type=1;}
+            for(int i=0;i<_countof(n);i++){n[i].symbol=i;n[i].type=1;}
             root.child=n;n[0].next=n+3;n[0].child=n+1;n[1].next=n+2;n[3].child=n+4;n[4].next=n+5;n[5].next=n+6;n[6].next=n+7;
             n[1].text="Normal";n[2].text="coop";n[4].text="192.0.2.1:27015";
         }
@@ -247,6 +248,47 @@ int main(int argc,char** argv){
     } list;
     auto get=[&](){auto x=lookup(&list,&keys,r);return x.valid()?x.difficulty:0;};
     auto a=list.e[0].n,b=list.e[1].n;
+#ifdef SERVER_PLUS_MAP_COMPARE
+    if(argc==2 && !strcmp(argv[1],"--map-compare")){
+        static MapCompare::Report report;
+        report.version=7;report.pass=3;
+        wcscpy_s(report.stamp,L"12-26 00:03:24");
+        sample.count=4;
+        for(unsigned i=0;i<sample.count;i++){
+            auto& row=sample.rows[i];
+            row.ip=r.ip;row.port=27015+i;row.live=i!=2;
+            wcscpy_s(row.name,L"private hostname");
+        }
+        r.mode=1;
+        wcscpy_s(r.raw,L"津门末渡 · 停运之后 [�");
+        wcscpy_s(r.map,L"津门末渡 - 停运之后 [�");
+        wcscpy_s(sample.rows[1].raw,L"City of Sky [1/4]");
+        wcscpy_s(sample.rows[3].raw,L"192.0.2.1:27018");
+        for(auto nodes:{a,b}){
+            nodes[2].next=nodes+8;nodes[8].next=nodes+9;nodes[9].child=nodes+10;nodes[9].next=nodes+11;
+            nodes[8].text="campaign_id";nodes[11].type=2;nodes[11].number=2;
+        }
+        a[10].text=u8"津门末渡 · 停运之后";
+        b[10].type=5;b[10].wide=L"City of Sky";
+        b[4].text="192.0.2.1:27016";b[5].text=a[4].text;b[2].text="versus";
+        assert(MapCompare::scan(sample,&list,&keys,report));
+        assert(r.mode==1 && sample.rows[1].mode==2);
+        assert(!strcmp(MapCompare::compare(report.rows[0]),"truncated_prefix"));
+        assert(!strcmp(MapCompare::compare(report.rows[1]),"chapter_mismatch"));
+        assert(!report.rows[2].live && !report.rows[3].priority);
+        b[11].type=1;b[11].text="1";
+        assert(!MapCompare::scan(sample,&list,&keys,report));
+        assert(!strcmp(MapCompare::compare(report.rows[1]),"same_title"));
+        b[4].text=a[4].text;
+        MapCompare::scan(sample,&list,&keys,report);
+        assert(!strcmp(MapCompare::compare(report.rows[0]),"ambiguous"));
+        b[4].text="192.0.2.1:27016";
+        MapCompare::scan(sample,&list,&keys,report);
+        assert(MapCompare::write(report,L"sample-map-compare.tsv"));
+        puts("PASS: map fields, online priority, ports, known modes, stale rows, chapter mismatch and duplicate endpoints");
+        return 0;
+    }
+#endif
     b[4].text="192.0.2.1:27016";b[1].text="Impossible";
     assert(get()==2);r.port=27016;assert(get()==4);
     r.port=27017;assert(!get());
@@ -286,6 +328,7 @@ int main(int argc,char** argv){
     b[4].text=nullptr;b[6].text="192.0.2.1:27019";
     assert(fillModes(bulk,&list,&keys) && bulk.rows[4].mode==3);
     puts("PASS: batch mode lookup, port, priority, conflict and offline safeguards");
+    if(argc==2 && !strcmp(argv[1],"--group"))return 0;
     static Panel filters;filters.active=true;filters.gotStars=true;filters.sheet.count=9;
     for(int i=0;i<9;i++){
         Row& item=filters.sheet.rows[i];item.ip=0xc0000201;item.port=27015+i;
