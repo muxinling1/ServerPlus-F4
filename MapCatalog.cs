@@ -257,6 +257,9 @@ internal sealed partial class MapCatalog {
         // The 32-byte Steam map field can hold only 31 UTF-8 bytes before its terminator.
         if(code=="异世界之旅 mysterious worl" || Regex.IsMatch(code,@"^(异世界之旅( mysterious world tour)?|mysterious world tour)(\s*\[\d+/\d+\])?$",RegexOptions.IgnoreCase))
             return new MapInfo{Title="异世界之旅",EnglishName="Mysterious World Tour",Author="牛肉面、烈锋",Source="创意工坊 · 按标题匹配",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=2627011708"};
+        // Keep the built-in, reviewed release page ahead of unverified
+        // directory entries, including entries which only supply a title.
+        if(!code.StartsWith("@") && remote.TryGetValue(code,out info))return info;
         var current=online;
         if(!code.StartsWith("@") && current.TryGetValue(code,out info))return info;
         if(progress.EndsWith("]") && current.TryGetValue("@chapter:"+progress,out info)){
@@ -264,7 +267,6 @@ internal sealed partial class MapCatalog {
             MapInfo local;
             return maps.TryGetValue(info.MapCode,out local)?local:info;
         }
-        if(!code.StartsWith("@") && remote.TryGetValue(code,out info))return info;
         if(progress.EndsWith("]") && remote.TryGetValue("@chapter:"+progress,out info)){
             if(ambiguous.Contains(info.MapCode))return new MapInfo{Title=code,Source="本地多个附件重名，来源待确认"};
             MapInfo local;

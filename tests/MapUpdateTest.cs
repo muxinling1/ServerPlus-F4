@@ -76,6 +76,10 @@ internal static partial class Probe {
         using(var mm=MemoryMappedFile.CreateNew(name+"preview",132868+20+1024*288))
         using(var view=mm.CreateViewAccessor()){
             var catalog=new MapCatalog(Environment.CurrentDirectory);
+            var builtIn=catalog.Lookup("bioshockrapturelevel2final");
+            catalog.online["bioshockrapturelevel2final"]=new MapInfo{Title="Unverified",Url=""};
+            AssertMap(builtIn.Url.EndsWith("=3802601062") &&
+                catalog.Lookup("bioshockrapturelevel2final").Url==builtIn.Url,"verified fallback survives an online title");
             var worker=new PreviewWorker(catalog,name);
             const int start=132868;
             view.Write(1016,0x20080);

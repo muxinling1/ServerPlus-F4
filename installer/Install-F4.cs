@@ -14,6 +14,7 @@ internal sealed class Release
 {
     [DataMember(Name = "version", IsRequired = true)] public string Version { get; set; }
     [DataMember(Name = "supportedCoreHashes", IsRequired = true)] public string[] SupportedCoreHashes { get; set; }
+    [DataMember(Name = "supportedQueryHashes", IsRequired = true)] public string[] SupportedQueryHashes { get; set; }
     [DataMember(Name = "coreSha256", IsRequired = true)] public string CoreSha256 { get; set; }
     [DataMember(Name = "querySha256", IsRequired = true)] public string QuerySha256 { get; set; }
 }
@@ -96,15 +97,19 @@ internal static class Installer
             throw new InvalidOperationException("校验失败：" + path);
     }
 
-    private static void EnsureClosed()
+    private static void EnsureClosed(string root)
     {
         foreach (string name in ProcessNames)
         {
-            var processes = Process.GetProcessesByName(name);
-            foreach (var process in processes)
-                process.Dispose();
-            if (processes.Length != 0)
-                throw new InvalidOperationException("请先正常退出游戏并等待查询助手退出。");
+            foreach (var process in Process.GetProcessesByName(name))
+            using (process)
+            {
+                string path;
+                try { path = process.MainModule.FileName; }
+                catch (InvalidOperationException) { if (process.HasExited) continue; throw; }
+                if (path.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("请先正常退出游戏并等待查询助手退出。");
+            }
         }
     }
 
@@ -133,22 +138,23 @@ internal static class Installer
         string runtime = Path.Combine(root, "ServerPlusF4");
         string query = Path.Combine(runtime, QueryName);
         string backups = Path.Combine(runtime, "backup");
-        string receipt = Path.Combine(backups, "original-v021.sha256");
+        string receipt = Path.Combine(backups, "original-v026.sha256");
         string current = Hash(core);
+        string currentQuery = File.Exists(query) ? Hash(query) : "-";
 
         if (mode == "STATUS")
         {
             Console.WriteLine("GameRoot: " + root);
             Console.WriteLine("CoreSha256: " + current);
             Console.WriteLine("PackageInstalled: " + (current == release.CoreSha256));
-            Console.WriteLine("HelperVerified: " + (File.Exists(query) && Hash(query) == release.QuerySha256));
+            Console.WriteLine("HelperVerified: " + (currentQuery == release.QuerySha256));
             Console.WriteLine("RollbackAvailable: " + File.Exists(receipt));
             return;
         }
         if (mode != "INSTALL" && mode != "ROLLBACK")
             throw new InvalidOperationException("安装模式应为 Install、Status 或 Rollback。");
 
-        EnsureClosed();
+        EnsureClosed(root);
         bool install = mode == "INSTALL";
         string newCore = Path.Combine(PackageRoot, @"payload\ServerPlusF4Core.dll");
         string newQuery = Path.Combine(PackageRoot, "payload", QueryName);
@@ -157,42 +163,48 @@ internal static class Installer
             VerifyHash(newCore, release.CoreSha256);
             VerifyHash(newQuery, release.QuerySha256);
             VerifyCoreFormat(newCore);
-            if (current == release.CoreSha256)
+            if (current == release.CoreSha256 && currentQuery == release.QuerySha256)
             {
                 VerifyHash(query, release.QuerySha256);
                 Console.WriteLine("此安装包已安装并核验。");
                 return;
             }
-            if (!release.SupportedCoreHashes.Contains(current, StringComparer.OrdinalIgnoreCase))
+            if (current != release.CoreSha256 && !release.SupportedCoreHashes.Contains(current, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException("当前核心不在支持范围内。文件未更新。SHA-256 " + current);
+            if (currentQuery != "-" && currentQuery != release.QuerySha256 && !release.SupportedQueryHashes.Contains(currentQuery))
+                throw new InvalidOperationException("当前查询助手不在支持范围内。文件未更新。SHA-256 " + currentQuery);
             Directory.CreateDirectory(backups);
         }
-        else if (current != release.CoreSha256 || !File.Exists(receipt))
+        else if (current != release.CoreSha256 || currentQuery != release.QuerySha256 || !File.Exists(receipt))
         {
             throw new InvalidOperationException("当前核心与本安装包不符，或找不到对应的回滚记录。");
         }
 
         using (File.Open(Path.Combine(runtime, "install.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
         {
-            EnsureClosed();
+            EnsureClosed(root);
             VerifyHash(core, current);
+            VerifyHelper(query, currentQuery);
             if (install)
             {
                 string original = Path.Combine(backups, current + ".dll");
                 CopyIfMissing(core, original, current);
-                CopyIfMissing(newQuery, query, release.QuerySha256);
-                WriteReceipt(receipt, current);
-                ReplaceCore(core, newCore, backups, current, release.CoreSha256);
+                if (currentQuery != "-")
+                    CopyIfMissing(query, Path.Combine(backups, currentQuery + ".exe"), currentQuery);
+                WriteReceipt(receipt, current + Environment.NewLine + currentQuery);
+                ReplacePair(root, core, query, backups, current, currentQuery, newCore, newQuery,
+                    release.CoreSha256, release.QuerySha256);
                 Console.WriteLine("已安装 F4 增强服务器列表 V" + release.Version + "。");
             }
             else
             {
-                string expected = File.ReadAllText(receipt).Trim();
-                if (!release.SupportedCoreHashes.Contains(expected, StringComparer.OrdinalIgnoreCase))
+                string[] pair = File.ReadAllLines(receipt);
+                if (pair.Length != 2 || (pair[0] != release.CoreSha256 && !release.SupportedCoreHashes.Contains(pair[0])) ||
+                    (pair[1] != "-" && pair[1] != release.QuerySha256 && !release.SupportedQueryHashes.Contains(pair[1])))
                     throw new InvalidOperationException("回滚记录与支持的核心哈希不符。");
-                string original = Path.Combine(backups, expected + ".dll");
-                ReplaceCore(core, original, backups, current, expected);
-                Console.WriteLine("已恢复安装前的核心。收藏、缓存和备份仍保存在 ServerPlusF4 目录。");
+                ReplacePair(root, core, query, backups, current, currentQuery,
+                    Path.Combine(backups, pair[0] + ".dll"), Path.Combine(backups, pair[1] + ".exe"), pair[0], pair[1]);
+                Console.WriteLine("已恢复安装前的核心与助手状态。收藏、缓存和备份仍保存在 ServerPlusF4 目录。");
             }
         }
     }
@@ -232,19 +244,57 @@ internal static class Installer
         finally { File.Delete(staged); }
     }
 
-    private static void ReplaceCore(string destination, string source, string backups, string current, string expected)
+    private static void VerifyHelper(string path, string expected)
     {
-        string staged = StagePath(destination);
+        if (expected != "-") VerifyHash(path, expected);
+        else if (File.Exists(path)) throw new InvalidOperationException("查询助手已变更，请重新检查。");
+    }
+
+    private static void ReplacePair(string root, string core, string query, string backups,
+        string current, string currentQuery, string newCore, string newQuery, string expected, string expectedQuery)
+    {
+        string staged = StagePath(core), helper = StagePath(query);
+        string previous = Path.Combine(backups, "previous-" + Guid.NewGuid().ToString("N"));
+        bool helperChanged = false, coreChanged = false;
         try
         {
-            File.Copy(source, staged);
+            File.Copy(newCore, staged);
             VerifyHash(staged, expected);
-            EnsureClosed();
-            VerifyHash(destination, current);
-            string previous = Path.Combine(backups, "previous-" + Guid.NewGuid().ToString("N") + ".dll");
-            File.Replace(staged, destination, previous);
-            VerifyHash(destination, expected);
+            if (expectedQuery != "-")
+            {
+                File.Copy(newQuery, helper);
+                VerifyHash(helper, expectedQuery);
+            }
+            EnsureClosed(root);
+            VerifyHash(core, current);
+            VerifyHelper(query, currentQuery);
+            if (currentQuery != expectedQuery)
+            {
+                if (expectedQuery == "-") File.Move(query, previous + ".exe");
+                else if (currentQuery == "-") File.Move(helper, query);
+                else File.Replace(helper, query, previous + ".exe");
+                helperChanged = true;
+            }
+            VerifyHelper(query, expectedQuery);
+            if (current != expected)
+            {
+                File.Replace(staged, core, previous + ".dll");
+                coreChanged = true;
+            }
+            VerifyHash(core, expected);
+            VerifyHelper(query, expectedQuery);
         }
-        finally { File.Delete(staged); }
+        catch
+        {
+            if (coreChanged) File.Replace(previous + ".dll", core, null);
+            if (helperChanged)
+            {
+                if (currentQuery == "-") File.Move(query, previous + ".exe");
+                else if (expectedQuery == "-") File.Move(previous + ".exe", query);
+                else File.Replace(previous + ".exe", query, null);
+            }
+            throw;
+        }
+        finally { File.Delete(staged); File.Delete(helper); }
     }
 }
