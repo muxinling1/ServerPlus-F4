@@ -6,17 +6,35 @@ internal sealed partial class MapCatalog {
     // A release matches known map codes or a listed title with an exact chapter reference.
     sealed class Release {
         public readonly string[] Names,Codes;
+        public readonly string[] Chapters;
         public readonly string Author,Url,Source;
         public readonly bool MatchCodes;
-        public Release(string names,string author,string id,string codes,bool matchCodes=true){
+        public Release(string names,string author,string id,string codes,bool matchCodes=true,string chapters=null){
             MatchCodes=matchCodes;
             Names=names.Split('|');Codes=codes.Split(' ');Author=author;
+            Chapters=chapters==null?null:chapters.Split('|');
+            if(Chapters!=null && Chapters.Length!=Codes.Length)throw new ArgumentException(names);
             bool steam=id.StartsWith("s",StringComparison.Ordinal);
             Source=steam?"Steam 创意工坊":"GameMaps";
             Url=(steam?"https://steamcommunity.com/sharedfiles/filedetails/?id=":"https://www.gamemaps.com/details/")+id.Substring(1);
         }
     }
     static readonly Release[] releases={
+        new Release("忧郁2|Glubtastic 2","Dr. Face","g22804",
+            "Glubtastic2_1 Glubtastic2_2 Glubtastic2_3 Glubtastic2_4 Glubtastic2_5 Glubtastic2_6"),
+        new Release("忧郁3|Glubtastic 3","Dr. Face","g24878",
+            "Glubtastic3_1 Glubtastic3_2 Glubtastic3_3 Glubtastic3_vince Glubtastic3_4 Glubtastic3_5",
+            chapters:"Glubs on Ice|Pimp my Glub|Glub Forest|The Sis Fragments|The Glubtastic Express|The Master Sis"),
+        new Release("教区万圣节版|The Parish Spooktober Halloween Edition|The Parish - Halloween Edition","deathbydolls","g36763",
+            "waterfront_halloween_f park_halloween_f cemetary_halloween_f quarter_halloween_f bridge_halloween_f"),
+        new Release("冠军梦|Champion Dream","阿澤","g27725","karting dead_by_daylight seal maple lol",false),
+        new Release("迷失与诅咒|Lost and Damned","7empest","g30560","lost_map1 lost_map2 lost_map3 lost_map4"),
+        new Release("宜昌市2|YiChang City 2","鸡儿 / Johnny R","g34697","yichang02_1 yichang02_2 yichang02_3 yichang02_4"),
+        new Release("太原迎泽|Taiyuan-Yingze|Yingze District","aace666","g36613","sxu_st sxu_subway sxu_3 sxu_4_t"),
+        new Release("极简主义|Minimalism","","g36791","min_m1 min_m2 min_m3 min_m4"),
+        new Release("洞穴之旅6-碎尸还魂|Cave Tour 6","Mgcs.Yang","s3373206135",
+            "cave6down1 cave6down2 cave6down3 cave6down4 cave6down5 cave6down6 "+
+            "cave6down7 cave6down8 cave6down9 cave6down10 cave6down11 cave6down12"),
         new Release("冰与火|Freezer Burn","RyOK、Trunten","g2456","l4d2_win1 l4d2_win2 l4d2_win3 l4d2_win4 l4d2_win5 l4d2_win6"),
         new Release("热带惊雷|Tropical Thunder","7empest","g32109","tropic_01 tropic_02 tropic_03 tropic_04"),
         new Release("地狱迷宫|Labirinferno","K_vo75","g15286","labirinferno_parte1 labirinferno_parte2"),
@@ -76,30 +94,56 @@ internal sealed partial class MapCatalog {
     static string Alias(string value){
         return Regex.Replace(value,@"\s+","").Replace("【","[").Replace("】","]").Replace("／","/");
     }
-    // A verified campaign page can be shown without inferring an unverified BSP filename.
+    // Keep title recognition separate from a confirmed chapter code or download.
     static MapInfo TitleOnly(string raw,string normalized){
-        if(Regex.IsMatch(normalized,@"^(天空之城|CityofSky)\[03TheAtrium\]$",RegexOptions.IgnoreCase))
-            return new MapInfo{Title="天空之城",Chapter="03 The Atrium",EnglishName="City of Sky",Author="西红柿炒番茄",
+        var sky=Regex.Match(normalized,@"^(天空之城|CityofSky)\[(01TheGallery|02TheSkyBridge|03TheAtrium)\]$",RegexOptions.IgnoreCase);
+        if(sky.Success)
+            return new MapInfo{Title="天空之城",Chapter=raw.Substring(raw.IndexOfAny(new[]{'[','【'})+1).TrimEnd(']','】'),EnglishName="City of Sky",Author="西红柿炒番茄",
                 Source="创意工坊 · 按标题匹配",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=3861564008"};
+        if(normalized.Equals("DEAD_BY_DAYLIGHT",StringComparison.OrdinalIgnoreCase))
+            return new MapInfo{Title="冠军梦",EnglishName="Champion Dream",Author="阿澤",MapCode=raw,
+                Source="GameMaps",Url="https://www.gamemaps.com/details/27725"};
+        if(normalized.Equals("dxyl4_f",StringComparison.OrdinalIgnoreCase))
+            return new MapInfo{Title="地心引力",EnglishName="The Gravitation",Author="bliss233",MapCode=raw,
+                Source="GameMaps",Url="https://www.gamemaps.com/details/34457"};
+        if(normalized.Equals("sihangcangku",StringComparison.OrdinalIgnoreCase))
+            return new MapInfo{Title="四行仓库",EnglishName="Sihang Warehouse",Source="多个版本 · 待确认"};
+        if(Regex.IsMatch(normalized,@"^洞穴之旅6下\[cave6down_m\d+\]$",RegexOptions.IgnoreCase))
+            return new MapInfo{Title=raw,EnglishName="Cave Tour 6 (Part 2)",Source="社区目录 · 版本待确认"};
+        if(normalized=="洞穴之旅整合修复版[mi")
+            return new MapInfo{Title="洞穴之旅整合修复版",EnglishName="Cave Tour Mix",Source="社区目录 · 版本待确认"};
+        if(Regex.IsMatch(normalized,@"^(魂斗罗|魂斗罗Z|ContraZ)\[[1-7]/7\]$",RegexOptions.IgnoreCase))
+            return new MapInfo{Title=raw,EnglishName="ContraZ V0.7",Author="月兔鸽",
+                Source="创意工坊 · 两个分包",Url="https://steamcommunity.com/sharedfiles/filedetails/?id=2846346720"};
+        if(normalized=="英尼斯路事件圣诞版[Pi" || normalized=="英尼斯路事件圣诞版[Th")
+            return new MapInfo{Title="英尼斯路事件圣诞版",EnglishName="Innes Road Rash Christmas Edition",
+                Source="GameMaps · 按标题匹配",Url="https://www.gamemaps.com/details/30389"};
+        if(normalized=="斯兰特死亡工厂[Warehous")
+            return new MapInfo{Title="斯兰特死亡工厂",EnglishName="Condition StranDead Mashup (Tank Factory Edit)",
+                Source="GameMaps · 按标题匹配",Url="https://www.gamemaps.com/details/19869"};
+        if(normalized=="极简主义[4：黯域_大厦")
+            return new MapInfo{Title="极简主义",Chapter="黯域_大厦",EnglishName="Minimalism",MapCode="min_m4",
+                Source="GameMaps",Url="https://www.gamemaps.com/details/36791"};
+        if(Regex.IsMatch(normalized,@"^蓝色天堂加长版\[[1-8]/8\]$"))
+            return new MapInfo{Title=raw,EnglishName="Blue Heaven Long Version",Source="社区目录 · 版本待确认"};
         if(Regex.IsMatch(normalized,@"^(诺兰传奇|AttackofNolan)\[[1-7]/7\]$",RegexOptions.IgnoreCase))
             return new MapInfo{Title=raw,EnglishName="Attack of Nolan",Author="Familycreature4",
                 Source="社区目录 · 按标题匹配"};
         if(Regex.IsMatch(normalized,@"^江门职院正式版\[[1-6]/6\]$"))
             return new MapInfo{Title=raw,EnglishName="Jiangmen Polytechnic",Source="分包 · 版本待确认"};
-        if(Regex.IsMatch(normalized,@"^太原迎泽\[[1-4]/4\]$"))
-            return new MapInfo{Title=raw,EnglishName="Taiyuan-Yingze",Source="分包 · 版本待确认"};
         return null;
     }
     sealed class ChapterRecord {
         internal Release Book;
-        internal string Code,Progress;
+        internal string Code,Progress,Chapter;
     }
     static readonly Dictionary<string,ChapterRecord> library=BuildLibrary();
     static Dictionary<string,ChapterRecord> BuildLibrary(){
         var result=new Dictionary<string,ChapterRecord>(StringComparer.OrdinalIgnoreCase);
         foreach(var book in releases){
             for(int i=0;i<book.Codes.Length;i++){
-                var item=new ChapterRecord{Book=book,Code=book.Codes[i],Progress="["+(i+1)+"/"+book.Codes.Length+"]"};
+                var item=new ChapterRecord{Book=book,Code=book.Codes[i],Progress="["+(i+1)+"/"+book.Codes.Length+"]",
+                    Chapter=book.Chapters==null?"":book.Chapters[i]};
                 // Generic BSP names such as "coast" cannot identify a campaign alone.
                 if(book.MatchCodes)result.Add(item.Code,item);
                 foreach(string name in book.Names){
@@ -108,6 +152,7 @@ internal sealed partial class MapCatalog {
                     if(result.TryGetValue(alias,out existing) && existing!=item)throw new InvalidOperationException("Duplicate campaign alias: "+alias);
                     result[alias]=item;
                     if(book.MatchCodes)result[Alias(name)+"["+item.Code+"]"]=item;
+                    if(item.Chapter!="")result.Add(Alias(name+"["+item.Chapter+"]"),item);
                 }
             }
         }
@@ -131,13 +176,15 @@ internal sealed partial class MapCatalog {
         string title=book.Names[0]+" "+item.Progress;
         string cover=online!=null && online.Url==book.Url?online.Cover:"";
         if(cover=="")cover=PreviewFor(book.Url);
-        if(normalized.EndsWith("]") && Regex.IsMatch(raw,@"[\u4e00-\u9fff]"))title=raw;
+        if(item.Chapter!="" && normalized.EndsWith("["+Alias(item.Chapter)+"]",StringComparison.OrdinalIgnoreCase))
+            title=book.Names[0];
+        else if(normalized.EndsWith("]") && Regex.IsMatch(raw,@"[\u4e00-\u9fff]"))title=raw;
         string english=same && Regex.IsMatch(book.Names[0],@"[\u4e00-\u9fff]")
             ?Array.Find(book.Names,name=>Regex.IsMatch(name,@"^[\x20-\x7e]+$") && Regex.IsMatch(name,@"[A-Za-z]")):null;
         return new MapInfo{Title=title,MapCode=id,
             ConflictingVersion=!same,
             EnglishName=english??"",
-            Chapter=local==null?"":local.Chapter,
+            Chapter=local!=null && local.Chapter!=""?local.Chapter:item.Chapter,
             Author=local!=null && local.Author!=""?local.Author:same?book.Author:"",
             Url=linked?local.Url:book.Url,Source=linked?local.Source:book.Source,
             Code=local==null?"":local.Code,

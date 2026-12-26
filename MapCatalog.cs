@@ -160,6 +160,8 @@ internal sealed partial class MapCatalog {
             string image=Regex.Replace(Field(body,"Image"),@"^maps[\\/]","",RegexOptions.IgnoreCase);
             maps[code]=new MapInfo{MapCode=code,Title=title,Chapter=chapter,Author=author,Url=url,Code=image==""?code:image,
                 Source=official?"游戏自带":url==""?"本地 VPK · 未提供可用链接":url.Contains("steamcommunity")?"Steam 创意工坊":"GameMaps"};
+            if(!official && title=="洞穴之旅7下" && author=="牛肉饭")
+                maps[code].EnglishName="Cave Journey 7 (Part 2) - Heavenly Tomb";
             if(official)officialNames[code]=new KeyValuePair<string,string>(titleKey,chapterKey);
         }
         if(!official)IndexLocalChapters(text,title);
