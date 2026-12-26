@@ -248,6 +248,52 @@ int main(int argc,char** argv){
     } list;
     auto get=[&](){auto x=lookup(&list,&keys,r);return x.valid()?x.difficulty:0;};
     auto a=list.e[0].n,b=list.e[1].n;
+    if(argc==2 && !strcmp(argv[1],"--group-maps")){
+        static Panel panel;
+        static PreviewMemory memory;
+        panel.active=true;panel.sheet.count=2;
+        auto& first=panel.sheet.rows[0];
+        auto& second=panel.sheet.rows[1];
+        first=second=r;second.port++;first.mode=1;
+        wcscpy_s(first.raw,L"bs2_3");wcscpy_s(first.map,first.raw);
+        wcscpy_s(second.raw,L"City of Sky [1/4]");wcscpy_s(second.map,second.raw);
+        for(auto nodes:{a,b}){
+            nodes[2].next=nodes+8;nodes[8].next=nodes+9;nodes[9].child=nodes+10;nodes[9].next=nodes+11;
+            nodes[8].text="mission_id";nodes[11].type=2;nodes[11].number=3;
+        }
+        a[10].text=u8"拜山2";b[10].text="City of Sky";
+        b[4].text="192.0.2.1:27016";b[5].text=a[4].text;
+        auto update=[&](){return fillMaps(panel.sheet,&list,&keys,panel.groupMaps);};
+        assert(update() && !update());
+        auto& hint=panel.groupMaps[0];
+        wchar_t label[160]{};
+        assert(!wcscmp(mapLabel(first,hint,label),L"拜山2 [第3章]"));
+        assert(!wcscmp(first.raw,L"bs2_3") && !*panel.groupMaps[1].title);
+        panel.setQuery(L"拜山");assert(panel.count==1);
+        panel.dispatch(5,rowId);preview.mapped.store(&memory);
+        assert(panel.previewTick() && memory.request && memory.group.chapter==3);
+        assert(!wcscmp(memory.raw,first.raw) && !wcscmp(memory.group.title,L"拜山2"));
+        wcscpy_s(memory.info.title,L"拜山2");memory.response=memory.request;
+        panel.previewTick();assert(panel.hasDetails());
+        b[4].text=a[4].text;
+        assert(update() && !*hint.title && !panel.hasDetails());
+        assert(panel.previewTick() && memory.request!=memory.response);
+        b[4].text="192.0.2.1:27016";b[11].number=1;
+        assert(update() && panel.groupMaps[1].chapter==1);
+        wcscpy_s(first.raw,L"津门末渡 · 停运之后 [�");wcscpy_s(first.map,L"津门末渡 - 停运之后 [�");
+        assert(update() && !*hint.title);
+        a[10].text=u8"津门末渡 · 停运之后";
+        assert(update() && !wcscmp(mapLabel(first,hint,label),L"津门末渡 - 停运之后 [第3章]"));
+        first.raw[0]=0;wcscpy_s(first.map,L"未知地图");
+        assert(panel.previewTick() && memory.request && !*memory.raw);
+        a[10].text="#L4D360UI_CampaignName_C1";
+        assert(update() && !*hint.title);
+        panel.sheet.magic=cachedMagic;
+        assert(!supplementMaps(panel.sheet,panel.groupMaps));
+        preview.mapped.store(nullptr);
+        puts("PASS: live map hints, search, preview invalidation, conflicts, truncation and empty maps");
+        return 0;
+    }
 #ifdef SERVER_PLUS_MAP_COMPARE
     if(argc==2 && !strcmp(argv[1],"--map-compare")){
         static MapCompare::Report report;

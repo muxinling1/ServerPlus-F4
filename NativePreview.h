@@ -10,6 +10,10 @@ struct PreviewInfo {
     LONG state;
     wchar_t title[96],chapter[80],author[80],source[56],installed[48],url[80];
 };
+struct GroupHint {
+    wchar_t campaign[128],title[128];
+    int chapter;
+};
 struct PreviewMemory {
     volatile LONG request;
     volatile LONG heartbeat;
@@ -21,10 +25,12 @@ struct PreviewMemory {
     volatile ULONG availability;
     BYTE rgba[256*128*4];
     wchar_t englishName[128];
+    GroupHint group;
 };
 static_assert(offsetof(PreviewMemory,response)==128 && offsetof(PreviewMemory,englishCapacity)==1016 &&
     offsetof(PreviewMemory,availability)==1020 &&
-    offsetof(PreviewMemory,rgba)==1024 && offsetof(PreviewMemory,englishName)==1024+256*128*4,"preview IPC layout");
+    offsetof(PreviewMemory,rgba)==1024 && offsetof(PreviewMemory,englishName)==1024+256*128*4 &&
+    offsetof(PreviewMemory,group)==132352 && sizeof(GroupHint)==516,"preview IPC layout");
 inline bool validLink(const wchar_t* url){
     if(!wcscmp(url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=2822676401&l=english"))return true;
     const wchar_t* prefixes[]={L"https://steamcommunity.com/sharedfiles/filedetails/?id=",L"https://www.gamemaps.com/details/"};
@@ -41,6 +47,7 @@ struct Preview {
     std::atomic<PreviewMemory*> mapped{nullptr};
     LONG token=0;
     wchar_t current[48]{};
+    GroupHint group{};
     PreviewInfo info{};
     MapAvailability availability=MapAvailability::Unknown;
     wchar_t englishName[128]{};
@@ -58,7 +65,7 @@ struct Preview {
         if(!view){CloseHandle(file);file=nullptr;return;}
         InterlockedExchange(&view->request,0);
         InterlockedExchange(&view->response,0);
-        view->englishCapacity=128;
+        view->englishCapacity=0x10080;
         mapped.store(view);
     }
     void stop(){
@@ -66,9 +73,10 @@ struct Preview {
         if(file)CloseHandle(file);
         file=nullptr;
     }
-    bool select(const wchar_t* code,bool refresh=false){
-        bool changed=refresh || wcscmp(current,code)!=0;
+    bool select(const wchar_t* code,bool refresh=false,const GroupHint& hint={}){
+        bool changed=refresh || wcscmp(current,code)!=0 || memcmp(&group,&hint,sizeof(group))!=0;
         if(changed){
+            group=hint;
             wcscpy_s(current,code);info={};englishName[0]=0;shown=false;since=GetTickCount();++serial;
             availability=MapAvailability::Unknown;
             token=token==LONG_MAX?1:token+1;
@@ -76,12 +84,14 @@ struct Preview {
         auto view=mapped.load();
         if(!view)return changed;
         InterlockedExchange(&view->heartbeat,static_cast<LONG>(GetTickCount()));
-        if(changed || (*code && view->request!=token)){
+        bool requested=*code || *group.title;
+        if(changed || (requested && view->request!=token)){
             InterlockedExchange(&view->request,0);
             memset(view->raw,0,sizeof(view->raw));wcscpy_s(view->raw,code);
-            InterlockedExchange(&view->request,*code?token:0);
+            view->group=group;
+            InterlockedExchange(&view->request,requested?token:0);
         }
-        if(!*code || view->response!=token || shown)return changed;
+        if(!requested || view->response!=token || shown)return changed;
         MemoryBarrier();
         PreviewInfo next=view->info;
         auto status=static_cast<MapAvailability>(view->availability);

@@ -10,8 +10,13 @@ $rc=Join-Path $sdk 'bin\10.0.26100.0\x64'
 $out=Join-Path $root 'out'
 $obj=Join-Path $root 'obj'
 $probe=$obj
+$isolated=$Target -eq 'MapCompare' -or ($Target -eq 'Hub' -and $Zig)
+if($isolated -and $Zig){$Zig=(Resolve-Path -LiteralPath $Zig).Path}
 if($Target -eq 'MapCompare'){$probe=Join-Path $obj 'map-compare'}
-if($Target -eq 'MapCompare' -and $Zig){$Zig=(Resolve-Path -LiteralPath $Zig).Path}
+if($Target -eq 'Hub' -and $Zig){
+    $probe=Join-Path $obj 'map-test'
+    $out=Join-Path $out 'map-test'
+}
 $old=@{}
 foreach($k in 'PATH','LIB','INCLUDE','TMP','TEMP','SERVER_PLUS_F4_TEST_GAME'){ $old[$k]=[Environment]::GetEnvironmentVariable($k) }
 foreach($p in $out,$probe,"$src\obj\cache_host","$root\tmp"){[void][IO.Directory]::CreateDirectory($p)}
@@ -27,7 +32,7 @@ function Invoke-NativeStep([string]$Tool,[string[]]$Arguments,[string]$Log){
 Push-Location $src
 try{
     $flags=@('/nologo','/utf-8','/std:c++17','/EHsc','/MT','/O2','/W3','/DWIN32','/D_CRT_SECURE_NO_WARNINGS','/Icore','/Iplugin_sdk\include')
-    if($Target -eq 'MapCompare'){
+    if($isolated){
         $flags+=@("/I$vc\include","/I$inc\ucrt","/I$inc\shared","/I$inc\um","/I$inc\winrt")
     }else{
         $env:PATH="$bin;$rc;$env:PATH"
@@ -76,7 +81,7 @@ try{
         "Compiling $($files.Count) x86 translation units"
         Invoke-NativeStep $cl ($flags+@("/Fo$obj\")+$files) 'compile.log'
     }else{
-        if(!(Test-Path "$out\baseline.dll")){throw 'Build Core first'}
+        if(!(Test-Path "$root\out\baseline.dll")){throw 'Build Core first'}
         $name='server-plus-f4-v021'
         $hub=Get-Content core\ui_main\skeeto_mainui_hub.cpp -Raw -Encoding utf8
         $edits=[ordered]@{
@@ -110,7 +115,7 @@ try{
         Invoke-NativeStep $cl ($flags+@("/I$PSScriptRoot",'/Icore\ui_main',"/Fo$probe\hub_probe.obj",$copy)) "$name-hub.log"
     }
     $libs=($project.Project.ItemDefinitionGroup.Link.AdditionalDependencies -split ';')|Where-Object {$_ -like '*.lib'}
-    if($Target -eq 'MapCompare'){$libs+=@("/LIBPATH:$vc\lib\x86","/LIBPATH:$sdk\ucrt\x86","/LIBPATH:$sdk\um\x86")}
+    if($isolated){$libs+=@("/LIBPATH:$vc\lib\x86","/LIBPATH:$sdk\ucrt\x86","/LIBPATH:$sdk\um\x86")}
     $objects=$files | ForEach-Object {
         $unit=[IO.Path]::GetFileNameWithoutExtension($_)
         if($Target -ne 'Core' -and $unit -eq 'skeeto_mainui_hub'){return Join-Path $probe 'hub_probe.obj'}
@@ -119,7 +124,7 @@ try{
     }
     $linker="$bin\link.exe"
     $linkArgs=@()
-    if($Target -eq 'MapCompare' -and $Zig){
+    if($isolated -and $Zig){
         $linker=$Zig
         $linkArgs+='lld-link'
     }
@@ -128,5 +133,5 @@ try{
     Get-FileHash "$out\$name.dll" |Format-List
 }finally{
     Pop-Location
-    if($Target -ne 'MapCompare'){foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}}
+    if(!$isolated){foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}}
 }

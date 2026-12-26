@@ -8,6 +8,7 @@ internal sealed class MapInfo {
     public bool ConflictingVersion;
     public string MapCode="", Title, Chapter="", Author="", Source="", Url="", Cover="", Code="";
     public string EnglishName="";
+    public MapInfo Copy(){return (MapInfo)MemberwiseClone();}
     public string Label { get { return Title+(Chapter==""?"":" · "+Chapter); } }
 }
 internal enum MapAvailability { Unknown, Installed, Missing }
@@ -184,6 +185,49 @@ internal sealed partial class MapCatalog {
             AddChapter(title+"["+(i+1)+"/"+ordered.Count+"]",item);
             if(item.Chapter!="")AddChapter(title+"["+item.Chapter+"]",item);
         }
+    }
+    public MapInfo LookupGroup(string raw,string campaign,string title,int chapter){
+        var map=Lookup(raw);
+        if(String.IsNullOrWhiteSpace(campaign) || String.IsNullOrWhiteSpace(title) ||
+           title.StartsWith("#") || title=="[redacted]" || chapter<0 || chapter>999 || map.ConflictingVersion ||
+           map.Source=="游戏自带" || map.Source.Contains("重名"))return map;
+        var input=MapCode(raw);
+        var progress=Regex.Match(Alias(input),@"\[(\d{1,3})/(\d{1,3})\]$");
+        if(progress.Success){
+            int part=int.Parse(progress.Groups[1].Value),total=int.Parse(progress.Groups[2].Value);
+            if(part<1 || part>total || chapter>0 && part!=chapter)return map;
+        }
+        var version=Regex.Match(input,@"\d+\.\d+");
+        var nativeVersion=Regex.Match(title,@"\d+\.\d+");
+        if(version.Success && nativeVersion.Success && version.Value!=nativeVersion.Value)return map;
+        if(input.Contains("\uFFFD")){
+            var prefix=input.Split('[','\uFFFD')[0].TrimEnd();
+            if(prefix=="" || !title.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))return map;
+        }
+        // The two Zengcheng releases share the same chapter count. Require the
+        // live mission identifier and version as well as the exact chapter.
+        if(campaign.Equals("Zengchengre",StringComparison.OrdinalIgnoreCase) &&
+           Alias(title)=="广州增城Lv8.06" && chapter>=1 && chapter<=5 &&
+           Alias(input)=="广州增城重置版["+chapter+"/5]")
+            map=Lookup("zc1_m"+chapter);
+        if(map.Source!="未找到对应附件"){
+            if(map.Chapter!="" || chapter==0 || map.Title.EndsWith("]"))return map;
+            map=map.Copy();
+            map.Chapter="第 "+chapter+" 章";
+            return map;
+        }
+        string name=title.Trim(),english="";
+        string display=input.Split('[','\uFFFD')[0].Trim();
+        if(Regex.IsMatch(display,@"[\u4e00-\u9fff]") && Regex.IsMatch(name,@"^[\x20-\x7e]+$")){
+            english=name;
+            name=display;
+        }
+        if(campaign.Equals("CityOfSkyCC34",StringComparison.OrdinalIgnoreCase) && title=="City of Sky"){
+            name="天空之城";
+            english=title;
+        }
+        return new MapInfo{Title=name,EnglishName=english,Chapter=chapter>0?"第 "+chapter+" 章":"",
+            Source="原版组服缓存"};
     }
     public MapInfo Lookup(string raw){
         string code=MapCode(raw);

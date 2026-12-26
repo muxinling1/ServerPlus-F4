@@ -38,7 +38,7 @@ $upstream=Join-Path $PSScriptRoot 'native-work\upstream'
 Copy-Item -LiteralPath (Join-Path $upstream 'LICENSE') -Destination $package
 Copy-Item -LiteralPath (Join-Path $upstream 'README.md') -Destination (Join-Path $package 'UPSTREAM-NOTICE.md')
 $managed='Browser','Probe','Lists','MapCatalog','Details','Campaigns','CampaignLibrary','Covers','Refresh','Snapshot','BrowseTools','MenuWindow','NativeCapture','NativePreview','ServerRules','MissingReplies','FirstScreen','CoverCache'
-$native='GroupLevel','NativePaths','NativeFavorites','NativeInput','NativePanel','NativePreview','NativeSnapshot','PreviewPaint'
+$native='GroupLevel','GroupMaps','NativePaths','NativeFavorites','NativeInput','NativePanel','NativePreview','NativeSnapshot','PreviewPaint'
 $files=@($managed | ForEach-Object {"$_.cs"})
 $files+=@($native | ForEach-Object {"$_.h"})
 $files+=@('NativeOfflineTest.cpp','NativePanelTest.cpp','Build.ps1','BuildNative.ps1','Pack-F4.ps1','BUILD-F4.md','installer')

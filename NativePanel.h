@@ -1,7 +1,7 @@
 #pragma once
 #include "NativeSnapshot.h"
 #include <ctime>
-#include "GroupLevel.h"
+#include "GroupMaps.h"
 #ifdef SERVER_PLUS_MAP_COMPARE
 #include "MapCompare.h"
 #endif
@@ -128,6 +128,7 @@ struct Panel {
         return false;
     }
     Sheet sheet{};
+    GroupHint groupMaps[1024]{};
     Favorites stars{};
     bool gotStars=false,only=false,hideOffline=false,hideFull=false,hideEmpty=false,descending=false,doubleJoin=false;
     int sortBy=0,count=0,ordered=0,view[1024]{},order[1024]{};
@@ -157,7 +158,8 @@ struct Panel {
         if(!*query)return true;
         auto has=[&](const wchar_t* s){return FindNLSStringEx(LOCALE_NAME_INVARIANT,FIND_FROMSTART|NORM_IGNORECASE,s,-1,query,-1,nullptr,nullptr,nullptr,0)>=0;};
         wchar_t endpoint[64];formatAddress(r,endpoint);
-        return has(r.name)||has(r.map)||has(r.raw)||has(endpoint)||has(modeName(r.mode));
+        const auto& hint=groupMaps[&r-sheet.rows];
+        return has(r.name)||has(r.map)||has(r.raw)||has(hint.title)||has(endpoint)||has(modeName(r.mode));
     }
     void clearSelection(){
         if(pendingKey){
@@ -235,7 +237,8 @@ struct Panel {
         Endpoint target=selected>=0?key(sheet.rows[selected]):0;
         bool refresh=target!=detailTarget || detailVersion!=version;
         detailTarget=target;detailVersion=version;
-        bool changed=preview.select(selected>=0?sheet.rows[selected].raw:L"",refresh);
+        bool changed=selected>=0?preview.select(sheet.rows[selected].raw,refresh,groupMaps[selected])
+                                :preview.select(L"",refresh);
         bool updated=ruleTick();
         if(selected>=0 && ruleMode>0 && ruleMode<8 && !sheet.rows[selected].mode &&
            pendingKey==key(sheet.rows[selected]) && pendingVersion==version && phase==Ready){
@@ -247,7 +250,8 @@ struct Panel {
     }
     bool hasDetails() const{
         return selected>=0 && detailVersion==version && detailTarget==key(sheet.rows[selected]) &&
-            preview.info.title[0] && !wcscmp(preview.current,sheet.rows[selected].raw);
+            preview.info.title[0] && !wcscmp(preview.current,sheet.rows[selected].raw) &&
+            !memcmp(&preview.group,&groupMaps[selected],sizeof(GroupHint));
     }
     int pages() const {return count?(count+perPage-1)/perPage:1;}
     bool sync(){
@@ -260,7 +264,7 @@ struct Panel {
         bool load=!gotStars && favorites.loaded.load();
         if(load){stars=favorites.state;gotStars=true;}
         bool fresh=takeSnapshot(sheet,version);
-        if(fresh){modeStart=GetTickCount();modePass=0;}
+        if(fresh){modeStart=GetTickCount();modePass=0;memset(groupMaps,0,sizeof(groupMaps));}
         // One pass per snapshot plus two bounded retries for late native entries.
         static const DWORD delays[]={0,1500,6000};
         bool enriched=false;
@@ -269,7 +273,7 @@ struct Panel {
 #ifdef SERVER_PLUS_MAP_COMPARE
             if(version==revision.load())enriched=MapCompare::capture(sheet,version,modePass);
 #else
-            enriched=GroupLevel::supplement(sheet);
+            if(version==revision.load())enriched=GroupLevel::supplementMaps(sheet,groupMaps);
 #endif
         }
         if(fresh || load || (enriched && (modeFilter || *query))){
@@ -433,7 +437,8 @@ struct Panel {
             if(index==selected)label(84,top+8,16,L"›");
             label(100,top+8,181,r.name);
             label(286,top+8,65,sheet.magic==cachedMagic?L"待刷新":!r.live?L"—":r.mode?modeName(r.mode):L"未知");
-            label(356,top+8,179,r.map);
+            wchar_t mapText[160]{};
+            label(356,top+8,179,GroupLevel::mapLabel(r,groupMaps[index],mapText));
             int players,capacity;
             bool full=r.live && playerCount(r,players,capacity) && players>=capacity;
             label(542,top+8,78,sheet.magic==cachedMagic?L"—":r.players,full?RGB(255,190,145):RGB(180,188,197));
@@ -458,7 +463,8 @@ struct Panel {
             else wcscpy_s(played,recording?L"最近记录中未找到":L"游玩记录未开启");
             label(736,190,268,r.name);label(736,222,268,address);
             label(736,259,268,rules);label(736,292,268,clients);
-            label(736,325,268,access);label(736,359,268,r.map);
+            wchar_t mapText[160]{};
+            label(736,325,268,access);label(736,359,268,GroupLevel::mapLabel(r,groupMaps[selected],mapText));
             label(736,390,268,r.raw);label(736,426,268,played);
             label(736,462,268,L"人数及机器人数由服务器报告");
         }else{
@@ -468,7 +474,8 @@ struct Panel {
             if(!valid || !picture(x+u(748),y+u(181),u(244),u(122)))
                 label(808,235,182,pending?L"读取封面中…":L"暂无地图封面");
             formatRules(activity,r);
-            const wchar_t* title=valid?m.title:r.map;
+            wchar_t mapText[160]{};
+            const wchar_t* title=valid?m.title:GroupLevel::mapLabel(r,groupMaps[selected],mapText);
             const wchar_t* chapter=valid && *m.chapter?m.chapter:r.raw;
             label(736,306,268,title);
             const bool hasChapter=*chapter && _wcsicmp(title,chapter);

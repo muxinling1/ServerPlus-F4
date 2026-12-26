@@ -17,6 +17,7 @@ internal static partial class Probe {
         readonly CoverCache cache=new CoverCache(48);
         const int Pixels=256*128*4, Size=1024+Pixels;
         const int EnglishCapacityOffset=1016, AvailabilityOffset=1020, EnglishChars=128;
+        const int GroupOffset=Size+EnglishChars*2, GroupBytes=516;
         volatile bool directoryFinished;
         readonly Semaphore network=new Semaphore(2,2);
         internal volatile bool Visible;
@@ -102,6 +103,15 @@ internal static partial class Probe {
                         bool ready=directoryFinished;
                         byte[] buf=new byte[96];view.ReadArray(8,buf,0,buf.Length);
                         string raw=Encoding.Unicode.GetString(buf).Split('\0')[0];
+                        string campaign="",title="";
+                        int chapter=0;
+                        if(view.Capacity>=GroupOffset+GroupBytes){
+                            var group=new byte[GroupBytes];
+                            view.ReadArray(GroupOffset,group,0,group.Length);
+                            campaign=Encoding.Unicode.GetString(group,0,256).Split('\0')[0];
+                            title=Encoding.Unicode.GetString(group,256,256).Split('\0')[0];
+                            chapter=BitConverter.ToInt32(group,512);
+                        }
                         if(view.ReadInt32(0)!=seq)continue;
                         last=seq;wasOnline=ready;
                         if(catalog.FilesChanged()){
@@ -112,7 +122,7 @@ internal static partial class Probe {
                                 catalogRevision++;
                             }
                         }
-                        var map=catalog.Lookup(raw);
+                        var map=catalog.LookupGroup(raw,campaign,title,chapter);
                         var availability=catalog.Availability(raw,map);
                         string imageKey=PictureKey(map);
                         var hit=cache.Get(imageKey);
@@ -148,8 +158,11 @@ internal static partial class Probe {
             }catch(Exception){Visible=false;}
         }
         static int PreviewSize(MemoryMappedFile mapping){
-            using(var header=mapping.CreateViewAccessor(0,1024))
-                return header.ReadUInt32(EnglishCapacityOffset)==EnglishChars?Size+EnglishChars*2:Size;
+            using(var header=mapping.CreateViewAccessor(0,1024)){
+                uint capacity=header.ReadUInt32(EnglishCapacityOffset);
+                if(capacity==0x10080)return GroupOffset+GroupBytes;
+                return capacity==EnglishChars?GroupOffset:Size;
+            }
         }
     }
 }

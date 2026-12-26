@@ -1,15 +1,11 @@
 #pragma once
 #include "NativeSnapshot.h"
-#include "GroupLevel.h"
+#include "GroupMaps.h"
 #include "MapComparePath.h"
 
 namespace ServerPlus { namespace MapCompare {
 using namespace GroupLevel;
 
-struct Details {
-    wchar_t campaign[128],title[256];
-    int chapter;
-};
 struct Entry {
     wchar_t raw[48],label[96];
     Details native;
@@ -23,45 +19,6 @@ struct Report {
     Entry rows[1024];
 };
 
-// Copy the values while the engine owns them. Never queue a KeyValues pointer.
-template<size_t N> inline void copyText(wchar_t (&out)[N],KV* field){
-    if(!field)return;
-    if(field->type==5 && field->wide && wcsnlen_s(field->wide,N)<N)
-        wcscpy_s(out,field->wide);
-    const char* text=value(field);
-    if(text && strnlen_s(text,N*4)<N*4 &&
-       !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text,-1,out,N))out[0]=0;
-}
-struct Fields {
-    int campaign,mission,title,chapter;
-    explicit Fields(Symbols* keys):
-        campaign(keys->symbol("campaign",false)),mission(keys->symbol("MissionInfo",false)),
-        title(keys->symbol("DisplayTitle",false)),chapter(keys->symbol("chapter",false)){}
-    Details read(KV* game) const {
-        Details result{};
-        copyText(result.campaign,find(game,campaign));
-        copyText(result.title,find(find(game,mission),title));
-        auto part=find(game,chapter);
-        if(part && part->type==2)result.chapter=part->number;
-        if(auto text=value(part)){
-            char* end=nullptr;
-            long number=strtol(text,&end,10);
-            if(end!=text && !*end)result.chapter=number;
-        }
-        if(result.chapter<1 || result.chapter>999)result.chapter=0;
-        return result;
-    }
-};
-inline void record(Entry& entry,const Details& next,int priority){
-    if(priority>entry.priority){
-        entry.native=next;
-        entry.priority=priority;
-        entry.conflict=false;
-    }else if(wcscmp(entry.native.campaign,next.campaign) ||
-             wcscmp(entry.native.title,next.title) || entry.native.chapter!=next.chapter){
-        entry.conflict=true;
-    }
-}
 inline bool scan(Sheet& sheet,Manager* mgr,Symbols* keys,Report& report){
     static PendingMode rows[1024];
     int n=indexRows(sheet,rows,true);

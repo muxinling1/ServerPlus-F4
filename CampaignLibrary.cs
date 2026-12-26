@@ -20,6 +20,12 @@ internal sealed partial class MapCatalog {
         }
     }
     static readonly Release[] releases={
+        new Release("拜山2|Bai Mountain 2|拜山2（bai mountain2）","晨晨","s2810350716",
+            "bs2_1 bs2_2 bs2_3 bs2_4 bs2_5 bs2_6 bs2_7 bs2_8 bs2_9 bs2_10 bs2_11 bs2_12"),
+        new Release("超级杰克龙|Gex Enter the Gecko","SpikerSaS! / Salakirby","s2891967336",
+            "gex2-a gex2-b gex2-c"),
+        new Release("Time to Die","Kyle H. McCloud","s2257961887",
+            "l4d2_timemachine_01 l4d2_timemachine_02 l4d2_timemachine_03 l4d2_timemachine_04"),
         new Release("忧郁2|Glubtastic 2","Dr. Face","g22804",
             "Glubtastic2_1 Glubtastic2_2 Glubtastic2_3 Glubtastic2_4 Glubtastic2_5 Glubtastic2_6"),
         new Release("忧郁3|Glubtastic 3","Dr. Face","g24878",
