@@ -105,6 +105,92 @@ internal static partial class Probe {
         }
         Console.WriteLine("PASS: limited website budget with rotation through current maps and the directory");
     }
+    // A small VPK v1 directory with inline data exercises the real mission and BSP readers.
+    static void WriteMissionPack(string file,string mission,params string[] maps){
+        using(var tree=new MemoryStream())
+        using(var writer=new BinaryWriter(tree)){
+            if(mission!=""){
+                writer.Write(Encoding.UTF8.GetBytes("txt\0missions\0demo\0"));
+                WriteInlineEntry(writer,Encoding.UTF8.GetBytes(mission));
+                writer.Write((ushort)0);
+            }
+            if(maps.Length>0){
+                writer.Write(Encoding.UTF8.GetBytes("bsp\0maps\0"));
+                foreach(string map in maps){
+                    writer.Write(Encoding.UTF8.GetBytes(map+"\0"));
+                    WriteInlineEntry(writer,new byte[]{1});
+                }
+                writer.Write((ushort)0);
+            }
+            writer.Write((byte)0);
+            using(var pack=new BinaryWriter(File.Create(file))){
+                pack.Write(0x55aa1234u);pack.Write(1);pack.Write((int)tree.Length);pack.Write(tree.ToArray());
+            }
+        }
+    }
+    static void WriteInlineEntry(BinaryWriter writer,byte[] data){
+        writer.Write(0);writer.Write((ushort)data.Length);writer.Write((ushort)32767);
+        writer.Write(0);writer.Write(0);writer.Write((ushort)65535);writer.Write(data);
+    }
+    static void CheckLocalAvailability(string root){
+        foreach(string dir in new[]{"left4dead2","left4dead2_dlc1","left4dead2_dlc2","left4dead2_dlc3","update"}){
+            string folder=Directory.CreateDirectory(Path.Combine(root,dir)).FullName;
+            WriteMissionPack(Path.Combine(folder,"pak01_dir.vpk"),"");
+        }
+        string addons=Directory.CreateDirectory(Path.Combine(root,"left4dead2","addons")).FullName;
+        const string mission=@"""mission"" {
+            ""Name"" ""TestTrip"" ""DisplayTitle"" ""Trip 2.0""
+            ""modes"" { ""coop"" {
+                ""1"" { ""Map"" ""trip_start"" ""DisplayName"" ""Departure"" }
+                ""2"" { ""Map"" ""trip_end"" ""DisplayName"" ""Arrival"" }
+            } }
+        }";
+        WriteMissionPack(Path.Combine(addons,"campaign.vpk"),mission,"trip_end");
+        WriteMissionPack(Path.Combine(addons,"sky.vpk"),
+            mission.Replace("TestTrip","CityOfSkyCC34").Replace("Trip 2.0","City of Sky")
+                   .Replace("trip_start","sky_first").Replace("trip_end","sky_second"),"sky_second");
+        var catalog=new MapCatalog(root);
+        Action<string,string,int,MapAvailability,string> check=(raw,id,chapter,expected,code)=>{
+            var map=catalog.LookupGroup(raw,id,"Trip 2.0",chapter);
+            var actual=catalog.Availability(raw,map);
+            AssertMap(actual==expected && (code==null || map.MapCode==code),
+                "local group "+raw+" / "+id+" / "+chapter+" => "+map.MapCode+" "+actual+" expected "+code+" "+expected);
+        };
+        check("旅程 [2/2]","TestTrip",2,MapAvailability.Installed,"trip_end");
+        check("","testtrip",2,MapAvailability.Installed,"trip_end");
+        check("Trip 2.0 [\uFFFD","TestTrip",2,MapAvailability.Installed,"trip_end");
+        check("旅程 [1/2]","TestTrip",1,MapAvailability.Missing,"trip_start");
+        check("旅程 [2/2]","WrongId",2,MapAvailability.Unknown,null);
+        check("旅程 [2/2]","TestTrip",1,MapAvailability.Unknown,null);
+        check("旅程 [2/3]","TestTrip",2,MapAvailability.Unknown,null);
+        check("旅程 [2/1000]","TestTrip",2,MapAvailability.Unknown,null);
+        check("旅程 [２/２]","TestTrip",2,MapAvailability.Unknown,null);
+        check("旅程 1.0 [2/2]","TestTrip",2,MapAvailability.Unknown,null);
+        check("trip_end","TestTrip",1,MapAvailability.Unknown,null);
+        check("trip_end","TestTrip",2,MapAvailability.Installed,"trip_end");
+        check("Trip 2.0 [1/\uFFFD","TestTrip",2,MapAvailability.Unknown,null);
+        check("Different [\uFFFD","TestTrip",2,MapAvailability.Unknown,null);
+        check("","TestTrip",0,MapAvailability.Unknown,null);
+        check("","TestTrip",3,MapAvailability.Unknown,null);
+        check("unknown_map","TestTrip",2,MapAvailability.Unknown,null);
+        check("","",2,MapAvailability.Unknown,null);
+        AssertMap(catalog.Availability("",catalog.LookupGroup("","TestTrip","[redacted]",2))==MapAvailability.Unknown,
+            "placeholder title cannot confirm an empty map field");
+        const string sky="天空之城 [2/2]";
+        AssertMap(catalog.Availability(sky,catalog.Lookup(sky))==MapAvailability.Installed &&
+            catalog.Lookup(sky).MapCode=="sky_second","verified bilingual alias uses the local chapter order");
+        AssertMap(catalog.Availability("天空之城 [2/4]",catalog.Lookup("天空之城 [2/4]"))==MapAvailability.Unknown,
+            "an alias cannot override a different chapter count");
+        WriteMissionPack(Path.Combine(addons,"alternative.vpk"),
+            mission.Replace("trip_start","alt_start").Replace("trip_end","alt_end"),"alt_end");
+        catalog=new MapCatalog(root);
+        check("旅程 [2/2]","TestTrip",2,MapAvailability.Unknown,null);
+        File.WriteAllBytes(Path.Combine(addons,"unreadable.vpk"),new byte[]{0});
+        catalog=new MapCatalog(root);
+        check("trip_start","",0,MapAvailability.Unknown,"trip_start");
+        check("trip_end","",0,MapAvailability.Installed,"trip_end");
+        Console.WriteLine("PASS: local campaign ID, chapter order, missing BSP, incomplete scans and conflicting hints");
+    }
     static void CheckPreview(string folder){
         string name=@"Local\ServerPlus13.mapcheck."+Guid.NewGuid().ToString("N")+".";
         using(var mm=MemoryMappedFile.CreateNew(name+"preview",132868+20+1024*288))
@@ -151,6 +237,7 @@ internal static partial class Probe {
         Directory.CreateDirectory(root);
         try{
             Environment.CurrentDirectory=args[0];
+            CheckLocalAvailability(Path.Combine(root,"local"));
             CheckRules();CheckSchedule(root);
             CheckWebsiteRotation(Directory.CreateDirectory(Path.Combine(root,"sites")).FullName);
             CheckPreview(Directory.CreateDirectory(Path.Combine(root,"ipc")).FullName);

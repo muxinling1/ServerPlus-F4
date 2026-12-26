@@ -1,6 +1,6 @@
 param([string]$OfflineOutput="")
 $ErrorActionPreference='Stop'
-$sources=@('Browser','Probe','Lists','MapCatalog','Details','Campaigns','CampaignLibrary','Covers','Refresh','Snapshot','BrowseTools','MenuWindow','NativeCapture','NativePreview','ServerRules','MissingReplies','FirstScreen','CoverCache','WorkshopQuery','WorkshopCatalog','MapUpdate') |
+$sources=@('Browser','Probe','Lists','MapCatalog','Details','Campaigns','CampaignLibrary','LocalCampaigns','Covers','Refresh','Snapshot','BrowseTools','MenuWindow','NativeCapture','NativePreview','ServerRules','MissingReplies','FirstScreen','CoverCache','WorkshopQuery','WorkshopCatalog','MapUpdate') |
     ForEach-Object { "$_.cs" }
 if($OfflineOutput){
     & "$PSScriptRoot\tests\Run-ManagedOffline.ps1" -OutputDirectory $OfflineOutput -QuerySources $sources
