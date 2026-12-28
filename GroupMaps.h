@@ -73,13 +73,25 @@ inline bool compatible(const Row& row,const Details& data){
     }
     return true;
 }
-inline GroupHint hintFor(const Row& row,const MapMatch& match){
+template<class Match> inline GroupHint hintFor(const Row& row,const Match& match){
     GroupHint hint{};
     if(match.conflict || !compatible(row,match.native))return hint;
     wcscpy_s(hint.title,match.native.title);
     wcscpy_s(hint.campaign,match.native.campaign);
     hint.chapter=match.native.chapter;
     return hint;
+}
+template<class Match> inline bool applyHints(Sheet& sheet,PendingMode* rows,int n,const Match* matches,GroupHint* hints){
+    bool changed=applyModes(sheet,rows,n);
+    for(int i=0;i<n;i++){
+        unsigned index=rows[i].index;
+        GroupHint next=hintFor(sheet.rows[index],matches[index]);
+        if(memcmp(&hints[index],&next,sizeof(next))){
+            hints[index]=next;
+            changed=true;
+        }
+    }
+    return changed;
 }
 inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints){
     static PendingMode rows[1024];
@@ -92,16 +104,7 @@ inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints){
         record(matches[p.index],fields.read(game),priority);
         recordMode(p,game,priority,mode);
     });
-    bool changed=applyModes(sheet,rows,n);
-    for(int i=0;i<n;i++){
-        unsigned index=rows[i].index;
-        GroupHint next=hintFor(sheet.rows[index],matches[index]);
-        if(memcmp(&hints[index],&next,sizeof(next))){
-            hints[index]=next;
-            changed=true;
-        }
-    }
-    return changed;
+    return applyHints(sheet,rows,n,matches,hints);
 }
 inline bool supplementMaps(Sheet& sheet,GroupHint* hints){
     if(disabled || !sheet.count || sheet.magic==cachedMagic)return false;

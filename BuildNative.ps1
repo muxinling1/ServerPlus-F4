@@ -1,4 +1,4 @@
-param([string]$Tools="$PSScriptRoot\native-work\toolchain",[string]$LiveGame="",[ValidateSet('Core','Hub','Tests','Offline','MapCompare')][string]$Target='Core',[string]$Zig="")
+param([string]$Tools="$PSScriptRoot\native-work\toolchain",[string]$LiveGame="",[ValidateSet('Core','Hub','Tests','Offline','MapCompare','MapCompareTest')][string]$Target='Core',[string]$Zig="")
 $ErrorActionPreference='Stop'
 $Tools=(Resolve-Path -LiteralPath $Tools).Path
 $root=Join-Path $PSScriptRoot 'native-work'
@@ -11,14 +11,17 @@ $rc=Join-Path $sdk 'bin\10.0.26100.0\x64'
 $out=Join-Path $root 'out'
 $obj=Join-Path $root 'obj'
 $probe=$obj
-$offline=$Target -eq 'Offline'
+$offline=$Target -in 'Offline','MapCompareTest'
 $isolated=$offline -or $Target -eq 'MapCompare' -or ($Target -eq 'Hub' -and $Zig)
 if($isolated -and $Zig){$Zig=(Resolve-Path -LiteralPath $Zig).Path}
 if($offline){
     $out=Join-Path $out ("offline\"+[Guid]::NewGuid().ToString('N'))
     $probe=$out
 }
-if($Target -eq 'MapCompare'){$probe=Join-Path $obj 'map-compare'}
+if($Target -eq 'MapCompare'){
+    $out=Join-Path $out ("map-compare\"+[Guid]::NewGuid().ToString('N'))
+    $probe=$out
+}
 if($Target -eq 'Hub' -and $Zig){
     $probe=Join-Path $obj 'map-test'
     $out=Join-Path $out 'map-test'
@@ -55,11 +58,15 @@ try{
         $env:SERVER_PLUS_F4_TEST_GAME=(Resolve-Path -LiteralPath $LiveGame).Path
     }
     [IO.File]::WriteAllText("$probe\SnapshotPath.h",'#include "NativePaths.h"')
+    if($Target -in 'MapCompare','MapCompareTest'){
+        [IO.File]::WriteAllText("$probe\MapComparePath.h","inline constexpr wchar_t mapComparePath[]=LR`"($out)`";",[Text.UTF8Encoding]::new($false))
+    }
     $flags+="/I$PSScriptRoot"
     $cl="$bin\cl.exe"
     $baseLibs=@('kernel32.lib','user32.lib','gdi32.lib','winspool.lib','comdlg32.lib','advapi32.lib','shell32.lib','ole32.lib','oleaut32.lib','uuid.lib','odbc32.lib','odbccp32.lib')
     $libPaths=@("/LIBPATH:$vc\lib\x86","/LIBPATH:$sdk\ucrt\x86","/LIBPATH:$sdk\um\x86")
     if($offline){
+        if($Target -eq 'MapCompareTest'){$flags+='/DSERVER_PLUS_MAP_COMPARE'}
         $testObject="$out\offline.obj"
         $testExe="$out\offline.exe"
         "Offline test output: $out"
@@ -71,6 +78,10 @@ try{
         Invoke-NativeStep $linker ($linkArgs+$libPaths+$baseLibs) 'offline-link.log'
         Push-Location -LiteralPath $out
         try{
+            if($Target -eq 'MapCompareTest'){
+                Invoke-NativeStep $testExe @('--map-compare') 'offline-map-compare.log'
+                return
+            }
             Invoke-NativeStep $testExe @('--fixture') 'offline-list.log'
             Invoke-NativeStep $testExe @('--map-update') 'offline-map-update.log'
             Invoke-NativeStep $testExe @('--group-maps') 'offline-group-maps.log'
@@ -127,8 +138,6 @@ try{
         if($Target -eq 'MapCompare'){
             $name='server-plus-f4-map-compare'
             $flags+='/DSERVER_PLUS_MAP_COMPARE'
-            $report=Join-Path $out 'map-compare.tsv'
-            [IO.File]::WriteAllText("$probe\MapComparePath.h","inline constexpr wchar_t mapComparePath[]=LR`"($report)`";")
             $service=$service.Replace('#include "NativeSnapshot.h"',('#include "MapCompare.h"'))
             $service=$service.Replace('ServerPlus::bridge.pump();','ServerPlus::bridge.pump();ServerPlus::MapCompare::pump();')
         }

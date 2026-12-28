@@ -21,6 +21,21 @@ struct Panel {
     int modeFilter=0;
     DWORD modeStart=0;
     unsigned modePass=0;
+#ifdef SERVER_PLUS_MAP_COMPARE
+    DWORD selectionStart=0;
+    unsigned selectionVersion=0;
+    Endpoint selectionTarget=0;
+    bool selectionDue(DWORD now){
+        if(!selectionTarget)return false;
+        if(selectionVersion!=version || !liveSelection() || selectionTarget!=key(sheet.rows[selected])){
+            selectionTarget=0;
+            return false;
+        }
+        if(!active || phase!=Ready || version!=revision.load() || now-selectionStart<500)return false;
+        selectionTarget=0;
+        return true;
+    }
+#endif
     wchar_t modeLabel[32]{};
     int page=0,selected=-1;
     unsigned version=0;
@@ -304,7 +319,7 @@ struct Panel {
         if(active && state==Ready && sheet.magic!=cachedMagic && modePass<3 && GetTickCount()-modeStart>=delays[modePass]){
             ++modePass;
 #ifdef SERVER_PLUS_MAP_COMPARE
-            if(version==revision.load())enriched=MapCompare::capture(sheet,version,modePass);
+            if(version==revision.load())enriched=MapCompare::capture(sheet,version,modePass,-1,groupMaps);
 #else
             if(version==revision.load())enriched=GroupLevel::supplementMaps(sheet,groupMaps);
 #endif
@@ -314,6 +329,9 @@ struct Panel {
             if(!liveSelection())joinTarget=0;
             return true;
         }
+#ifdef SERVER_PLUS_MAP_COMPARE
+        if(selectionDue(GetTickCount()))MapCompare::capture(sheet,version,4,selected);
+#endif
         if(enriched)return true;
         return changed || mapsChanged;
     }
@@ -419,6 +437,13 @@ struct Panel {
             if(action<rowId+perPage && at<count){
                 selected=view[at];selectedIp=sheet.rows[selected].ip;selectedPort=sheet.rows[selected].port;
                 Endpoint k=key(sheet.rows[selected]);
+#ifdef SERVER_PLUS_MAP_COMPARE
+                if(liveSelection() && phase==Ready && version==revision.load()){
+                    selectionTarget=k;
+                    selectionVersion=version;
+                    selectionStart=GetTickCount();
+                }
+#endif
                 if(joinTarget!=k)joinTarget=0;
                 doubleJoin=!joinTarget && mouse && lastKey==k && nowClick-lastTime<=GetDoubleClickTime() &&
                     abs(point.x-lastPoint.x)<=GetSystemMetrics(SM_CXDOUBLECLK) &&

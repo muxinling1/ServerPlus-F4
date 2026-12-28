@@ -249,13 +249,13 @@ int main(int argc,char** argv){
         void reg(int)override{} void* alloc(int)override{return nullptr;} void release(void*)override{}
         int symbol(const char* name,bool create)override{
             assert(!create);const char* names[]={"Game","difficulty","mode","Server","adronline","adrlocal","connectstring","name",
-                "campaign","MissionInfo","DisplayTitle","chapter"};
+                "campaign","MissionInfo","DisplayTitle","chapter","Website","workshopid","Version","Author","builtin"};
             for(int i=0;i<_countof(names);i++)if(!strcmp(names[i],name))return i;
             return -1;
         }
     } keys;
     struct Entry:GroupLevel::Server{
-        KV root{},n[12]{};
+        KV root{},n[17]{};
         unsigned long long id()override{return 0;}
         KV* details()override{return &root;}
         Entry(){
@@ -372,12 +372,80 @@ int main(int argc,char** argv){
         b[11].type=1;b[11].text="1";
         assert(!MapCompare::scan(sample,&list,&keys,report));
         assert(!strcmp(MapCompare::compare(report.rows[1]),"same_title"));
+        using MapCompare::Website;
+        assert(report.rows[0].probe.website==Website::Missing);
+        for(auto nodes:{a,b}){
+            for(int i=12;i<16;i++)nodes[i].next=nodes+i+1;
+            nodes[10].next=nodes+12;
+            nodes[14].text="private version";
+            nodes[15].text="private author";
+            nodes[16].text="0";
+        }
+        a[12].text="https://steamcommunity.com/workshop/filedetails/?id=3860439516";
+        unsigned long long id=3860439516;
+        a[13].type=7;a[13].text=reinterpret_cast<const char*>(&id);
+        b[12].type=5;b[12].wide=L"http://gamemaps.com/details/6691/";
+        b[13].type=2;b[13].number=0;
+        MapCompare::scan(sample,&list,&keys,report);
+        const auto& probe=report.rows[0].probe;
+        assert(probe.mission && probe.website==Website::Workshop && probe.pageId==id && probe.workshopId==id);
+        assert(probe.version && probe.author && probe.hasBuiltin && probe.builtin==0);
+        assert(report.rows[1].probe.website==Website::GameMaps && report.rows[1].probe.pageId==6691);
+        b[12].wide=L"https://steamcommunity.com.evil.invalid/sharedfiles/filedetails/?id=1";
+        MapCompare::scan(sample,&list,&keys,report,1);
+        assert(!report.rows[0].live && report.rows[1].probe.website==Website::Other);
+        assert(!report.rows[1].probe.pageId && !report.rows[3].live);
+        assert(MapCompare::write(report,L"selected.tsv"));
+        b[12].wide=L"";
+        MapCompare::scan(sample,&list,&keys,report,1);
+        assert(report.rows[1].probe.website==Website::Empty);
+        b[12].wide=L"https://steamcommunity.com/sharedfiles/filedetails/?id=123&secret=1";
+        MapCompare::scan(sample,&list,&keys,report,1);
+        assert(report.rows[1].probe.website==Website::Other);
+        b[12].wide=L"http://store.steampowered.com";
+        b[16].type=2;b[16].number=1;
+        b[4].text=a[4].text;
+        b[8].text=a[8].text;b[10].wide=L"津门末渡 · 停运之后";b[11].text="2";
+        static GroupHint hints[1024];
+        assert(MapCompare::scan(sample,&list,&keys,report,-1,hints));
+        assert(report.rows[0].probeConflict && !report.rows[0].conflict && hints[0].chapter==2);
+        assert(MapCompare::write(report,L"conflict.tsv"));
+        b[10].wide=L"City of Sky";b[11].text="1";
+        assert(!MapCompare::number(L"18446744073709551616"));
+        assert(!MapCompare::number(L"-1"));
+        assert(MapCompare::number(L"18446744073709551615")==~0ULL);
         b[4].text=a[4].text;
         MapCompare::scan(sample,&list,&keys,report);
         assert(!strcmp(MapCompare::compare(report.rows[0]),"ambiguous"));
         b[4].text="192.0.2.1:27016";
         MapCompare::scan(sample,&list,&keys,report);
         assert(MapCompare::write(report,L"sample-map-compare.tsv"));
+        FILE* file=nullptr;
+        assert(!_wfopen_s(&file,L"sample-map-compare.tsv",L"rb"));
+        char output[4096]{};
+        assert(fread(output,1,sizeof(output)-1,file)>0);
+        fclose(file);
+        assert(!strstr(output,"private") && !strstr(output,"192.0.2.") && !strstr(output,"http"));
+        assert(strstr(output,"City of Sky [1/4]"));
+        assert(strstr(output,"\tworkshop\t3860439516\t3860439516\t1\t1\t0"));
+        assert(strstr(output,"\tother\t\tzero_or_invalid\t1\t1\t1"));
+        static Panel panel;
+        panel.active=true;panel.sheet=sample;
+        phase=Ready;panel.version=revision=7;
+        panel.rebuild();
+        panel.dispatch(5,rowId);
+        assert(!panel.selectionDue(panel.selectionStart+499));
+        panel.dispatch(5,rowId+1);
+        assert(panel.selected==1 && panel.selectionDue(panel.selectionStart+500));
+        assert(!panel.selectionDue(panel.selectionStart+1000));
+        panel.dispatch(5,rowId);
+        panel.version=++revision;
+        assert(!panel.selectionDue(panel.selectionStart+500) && !panel.selectionTarget);
+        panel.dispatch(5,rowId);
+        panel.clearSelection();
+        assert(!panel.selectionDue(panel.selectionStart+500));
+        puts("PASS: one delayed selection read, switch, refresh and deselection");
+        puts("PASS: mission fields, public IDs, unsupported URLs, selected row and privacy");
         puts("PASS: map fields, online priority, ports, known modes, stale rows, chapter mismatch and duplicate endpoints");
         return 0;
     }
