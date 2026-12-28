@@ -202,7 +202,7 @@ static void joinTest(){
             std::vector<RECT> buttons;
             std::set<int> ids;
             j.draw(0,0,u,[&](int x,int y,int width,int id,const wchar_t* label){
-                if(id==addonId)assert(!wcscmp(label,L"第一包链接"));
+                if(id==addonId)assert(!wcscmp(label,L"查看创意工坊"));
                 RECT current{x,y,x+width,y+u(34)},overlap{};
                 for(auto& other:buttons)assert(!IntersectRect(&overlap,&current,&other));
                 buttons.push_back(current);
@@ -385,9 +385,8 @@ int main(int argc,char** argv){
         preview.select(L"jugu_m1_1",false,live);
         char url[256]{};
         assert(preview.url(url) && strstr(url,"=3864388307"));
-        assert(preview.split);
         preview.select(L"jugu_m1_1",true,live);
-        assert(!preview.url(url) && !preview.split && !memory.batch.split);
+        assert(!preview.url(url) && !memory.batch.split);
         puts("PASS: group link normalization, builtin rejection, candidate batch and first URL reset");
         preview.mapped.store(nullptr);
         puts("PASS: live map hints, search, preview invalidation, conflicts, truncation and empty maps");

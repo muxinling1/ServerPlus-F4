@@ -586,7 +586,7 @@ struct Panel {
                 ?L"本机未安装当前章节":valid?m.installed:L"等待本地检查");
             int linkY=hasEnglish && hasChapter?474:454;
             if(valid && validLink(m.url)){
-                const wchar_t* action=preview.split?L"第一包链接":wcsstr(m.url,L"gamemaps.com")?L"查看 GameMaps":
+                const wchar_t* action=wcsstr(m.url,L"gamemaps.com")?L"查看 GameMaps":
                     wcsstr(m.url,L"&l=english")?L"分包目录":wcsstr(m.source,L"合集")?L"查看合集":L"查看创意工坊";
                 btn(736,linkY,162,addonId,action);
                 bool feedback=copiedSerial==preview.serial && GetTickCount()-copiedAt<1800;

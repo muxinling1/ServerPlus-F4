@@ -86,7 +86,6 @@ struct Preview {
     wchar_t current[48]{};
     GroupHint group{};
     PreviewInfo info{};
-    bool split=false;
     MapAvailability availability=MapAvailability::Unknown;
     wchar_t englishName[128]{};
     BYTE pixels[256*128*4]{};
@@ -117,7 +116,6 @@ struct Preview {
         bool changed=refresh || wcscmp(current,code)!=0 || memcmp(&group,&hint,sizeof(group))!=0;
         if(changed){
             group=hint;
-            split=false;
             wcscpy_s(current,code);info={};englishName[0]=0;shown=false;since=GetTickCount();++serial;
             availability=MapAvailability::Unknown;
             token=token==LONG_MAX?1:token+1;
@@ -139,7 +137,6 @@ struct Preview {
         if(!requested || view->response!=token || shown)return changed;
         MemoryBarrier();
         PreviewInfo next=view->info;
-        bool multi=view->batch.split==1;
         auto status=static_cast<MapAvailability>(view->availability);
         wchar_t nextEnglish[128];
         memcpy(nextEnglish,view->englishName,sizeof(nextEnglish));
@@ -150,9 +147,8 @@ struct Preview {
         next.title[95]=next.chapter[79]=next.author[79]=next.source[55]=next.installed[47]=next.url[79]=0;
         if(!validLink(next.url))next.url[0]=0;
         if(status!=MapAvailability::Installed && status!=MapAvailability::Missing)status=MapAvailability::Unknown;
-        if(memcmp(&next,&info,sizeof(info))!=0 || multi!=split ||
+        if(memcmp(&next,&info,sizeof(info))!=0 ||
            wcscmp(nextEnglish,englishName) || status!=availability){
-            split=multi;
             availability=status;
             info=next;wcscpy_s(englishName,nextEnglish);shown=info.state==2;++serial;return true;
         }
