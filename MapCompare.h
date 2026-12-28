@@ -6,48 +6,11 @@
 namespace ServerPlus { namespace MapCompare {
 using namespace GroupLevel;
 
-enum class Website { Missing, Empty, Other, Workshop, GameMaps };
-struct Probe {
-    Website website;
-    unsigned long long pageId,workshopId;
+struct Probe : Page {
+    unsigned long long workshopId;
     bool mission,hasWorkshop,version,author,hasBuiltin;
     int builtin;
 };
-inline unsigned long long number(const wchar_t* text,size_t limit=20){
-    size_t length=wcslen(text);
-    if(!length || length>limit || wcsspn(text,L"0123456789")!=length)return 0;
-    errno=0;
-    auto id=_wcstoui64(text,nullptr,10);
-    return errno==ERANGE?0:id;
-}
-inline void readWebsite(KV* field,Probe& probe){
-    if(!field)return;
-    probe.website=Website::Other;
-    if((value(field) && !*field->text) || (field->type==5 && field->wide && !*field->wide)){
-        probe.website=Website::Empty;
-        return;
-    }
-    wchar_t url[256]{};
-    copyText(url,field);
-    wchar_t* path=url;
-    if(!_wcsnicmp(path,L"https://",8))path+=8;
-    else if(!_wcsnicmp(path,L"http://",7))path+=7;
-    else return;
-    const wchar_t* prefixes[]={L"steamcommunity.com/sharedfiles/filedetails/?id=",
-        L"steamcommunity.com/workshop/filedetails/?id=",L"steamcommunity.com/sharedfiles/filedetails?id=",
-        L"steamcommunity.com/workshop/filedetails?id=",L"www.gamemaps.com/details/",L"gamemaps.com/details/"};
-    for(auto prefix:prefixes){
-        size_t length=wcslen(prefix);
-        if(_wcsnicmp(path,prefix,length))continue;
-        bool gameMaps=wcsstr(prefix,L"gamemaps.com")!=nullptr;
-        auto digits=path+length;
-        size_t n=wcslen(digits);
-        if(gameMaps && n && digits[n-1]==L'/')digits[n-1]=0;
-        probe.pageId=number(digits,gameMaps?12:20);
-        if(probe.pageId)probe.website=gameMaps?Website::GameMaps:Website::Workshop;
-        return;
-    }
-}
 inline unsigned long long readId(KV* field){
     if(!field)return 0;
     if(field->type==2)return field->number>0?field->number:0;

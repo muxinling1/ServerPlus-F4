@@ -3,6 +3,7 @@
 
 namespace ServerPlus { namespace GroupLevel {
 struct Details {
+    GroupPage page;
     wchar_t campaign[128],title[256];
     int chapter;
 };
@@ -15,15 +16,73 @@ template<size_t N> inline void copyText(wchar_t (&out)[N],KV* field){
     if(text && strnlen_s(text,N*4)<N*4 &&
        !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text,-1,out,N))out[0]=0;
 }
+enum class Website { Missing, Empty, Other, Workshop, GameMaps };
+struct Page {
+    Website website;
+    unsigned long long pageId;
+};
+inline unsigned long long number(const wchar_t* text,size_t limit=20){
+    size_t length=wcslen(text);
+    if(!length || length>limit || wcsspn(text,L"0123456789")!=length)return 0;
+    errno=0;
+    auto id=_wcstoui64(text,nullptr,10);
+    return errno==ERANGE?0:id;
+}
+inline void readWebsite(KV* field,Page& probe){
+    if(!field)return;
+    probe.website=Website::Other;
+    if((value(field) && !*field->text) || (field->type==5 && field->wide && !*field->wide)){
+        probe.website=Website::Empty;
+        return;
+    }
+    wchar_t url[256]{};
+    copyText(url,field);
+    wchar_t* path=url;
+    if(!_wcsnicmp(path,L"https://",8))path+=8;
+    else if(!_wcsnicmp(path,L"http://",7))path+=7;
+    else return;
+    const wchar_t* prefixes[]={L"steamcommunity.com/sharedfiles/filedetails/?id=",
+        L"steamcommunity.com/workshop/filedetails/?id=",L"steamcommunity.com/sharedfiles/filedetails?id=",
+        L"steamcommunity.com/workshop/filedetails?id=",L"www.gamemaps.com/details/",L"gamemaps.com/details/"};
+    for(auto prefix:prefixes){
+        size_t length=wcslen(prefix);
+        if(_wcsnicmp(path,prefix,length))continue;
+        bool gameMaps=wcsstr(prefix,L"gamemaps.com")!=nullptr;
+        auto digits=path+length;
+        size_t n=wcslen(digits);
+        if(gameMaps && n && digits[n-1]==L'/')digits[n-1]=0;
+        probe.pageId=number(digits,gameMaps?12:20);
+        if(probe.pageId)probe.website=gameMaps?Website::GameMaps:Website::Workshop;
+        return;
+    }
+}
+inline GroupPage downloadPage(KV* website,KV* builtin,KV* version){
+    GroupPage result{};
+    wchar_t flag[4]{};
+    copyText(flag,builtin);
+    if(!builtin || (builtin->type==2?builtin->number!=0:wcscmp(flag,L"0")!=0))return result;
+    Page page{};
+    readWebsite(website,page);
+    if(!page.pageId)return result;
+    const auto format=page.website==Website::Workshop?
+        L"https://steamcommunity.com/sharedfiles/filedetails/?id=%llu":L"https://www.gamemaps.com/details/%llu";
+    swprintf_s(result.url,format,page.pageId);
+    copyText(result.version,version);
+    if(version && version->type==2)swprintf_s(result.version,L"%d",version->number);
+    return result;
+}
 struct Fields {
-    int campaign,mission,title,chapter;
+    int campaign,mission,title,chapter,website,builtin,version;
     explicit Fields(Symbols* keys):
         campaign(keys->symbol("campaign",false)),mission(keys->symbol("MissionInfo",false)),
-        title(keys->symbol("DisplayTitle",false)),chapter(keys->symbol("chapter",false)){}
+        title(keys->symbol("DisplayTitle",false)),chapter(keys->symbol("chapter",false)),
+        website(keys->symbol("Website",false)),builtin(keys->symbol("builtin",false)),version(keys->symbol("Version",false)){}
     Details read(KV* game) const {
         Details result{};
         copyText(result.campaign,find(game,campaign));
-        copyText(result.title,find(find(game,mission),title));
+        auto info=find(game,mission);
+        copyText(result.title,find(info,title));
+        result.page=downloadPage(find(info,website),find(info,builtin),find(info,version));
         auto part=find(game,chapter);
         if(part && part->type==2)result.chapter=part->number;
         if(auto text=value(part)){
@@ -43,6 +102,8 @@ template<class Match> inline void record(Match& entry,const Details& next,int pr
     }else if(wcscmp(entry.native.campaign,next.campaign) ||
              wcscmp(entry.native.title,next.title) || entry.native.chapter!=next.chapter){
         entry.conflict=true;
+    }else if(memcmp(&entry.native.page,&next.page,sizeof(GroupPage))){
+        entry.native.page={};
     }
 }
 struct MapMatch {
@@ -79,6 +140,7 @@ template<class Match> inline GroupHint hintFor(const Row& row,const Match& match
     wcscpy_s(hint.title,match.native.title);
     wcscpy_s(hint.campaign,match.native.campaign);
     hint.chapter=match.native.chapter;
+    hint.page=match.native.page;
     return hint;
 }
 template<class Match> inline bool applyHints(Sheet& sheet,PendingMode* rows,int n,const Match* matches,GroupHint* hints){

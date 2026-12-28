@@ -109,7 +109,47 @@ internal sealed partial class MapCatalog {
         bool validTotal=Int32.TryParse(progress.Groups[2].Value,out total);
         return validNumber && validTotal && number>=1 && number<=total && total<=999;
     }
-    public MapInfo LookupGroup(string raw,string campaign,string title,int chapter){
+    public MapInfo LookupGroup(string raw,string campaign,string title,int chapter,string website="",string version=""){
+        var map=LookupGroupMap(raw,campaign,title,chapter);
+        if(String.IsNullOrEmpty(website) || website!=SafeUrl(website) ||
+           (map.Url!="" && map.Url!=website) || map.ConflictingVersion ||
+           map.ConflictingGroupChapter || map.Source=="游戏自带" || map.Source.Contains("重名"))return map;
+        var code=MapCode(raw);
+        if(ambiguous.Contains(code) || !UsableGroupField(title??"") || !UsableGroupField(campaign??""))return map;
+        // Only the reviewed page, campaign and ordered chapter may authorize a download.
+        string[] codes;
+        string name,english,source;
+        string[] parts=null;
+        if(website=="https://www.gamemaps.com/details/2700" &&
+           campaign.Equals("Dniepr",StringComparison.OrdinalIgnoreCase) &&
+           (title=="第聂伯河 Dniepr" || title.Equals("Dniepr",StringComparison.OrdinalIgnoreCase))){
+            codes=new[]{"mall_of_ukraine","waters_of_the_dniepr","warm_welcoming","the_end"};
+            name="第聂伯河";english="Dniepr";source="组服 · GameMaps 2.0.1";
+            if(!SameVersion(version??"","2.0.1"))return map;
+        }else if(website=="https://steamcommunity.com/sharedfiles/filedetails/?id=3864388307" &&
+                 campaign.Equals("jugu6test",StringComparison.OrdinalIgnoreCase) && title=="巨谷：隐秘设施"){
+            codes=new[]{"jugu_m1_1","jugu_m1_2","jugu_m2_1","jugu_m2_2","jugu_m2_3","jugu_finale"};
+            name=title;english="Grand Valley: The Hidden Facility";source="组服 · 工坊三分包";
+            MapInfo release;
+            if(!online.TryGetValue(code,out release))return map;
+            parts=release.Parts;
+            if(parts==null || parts.Length!=3 || parts[0]!=website ||
+               !parts[1].EndsWith("=3864369748",StringComparison.Ordinal) ||
+               !parts[2].EndsWith("=3864395881",StringComparison.Ordinal) ||
+               !SameVersion(version??"",release.Title))return map;
+        }else return map;
+        if(chapter<1 || chapter>codes.Length || !code.Equals(codes[chapter-1],StringComparison.OrdinalIgnoreCase) ||
+           (map.MapCode!="" && !map.MapCode.Equals(code,StringComparison.OrdinalIgnoreCase)))return map;
+        var resolved=map.Copy();
+        resolved.MapCode=code;
+        resolved.Title=name+" ["+chapter+"/"+codes.Length+"]";
+        resolved.EnglishName=english;
+        resolved.Source=source;
+        resolved.Url=website;
+        resolved.Parts=parts;
+        return resolved;
+    }
+    MapInfo LookupGroupMap(string raw,string campaign,string title,int chapter){
         string input=MapCode(raw);
         campaign=(campaign??"").Trim();
         title=(title??"").Trim();

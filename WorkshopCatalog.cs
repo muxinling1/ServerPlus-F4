@@ -20,6 +20,7 @@ internal sealed class CatalogEntry {
     public string[] Codes;
     public ulong Id;
     public bool PageVerified,NeedsCodes,Priority;
+    internal string[] Parts;
 }
 
 internal sealed partial class MapCatalog {
@@ -139,6 +140,27 @@ internal sealed partial class MapCatalog {
         }
         return true;
     }
+    // Three mutually linked packages may each publish the entire chapter list.
+    // Only collapse them when the title, order and all three dependency sets agree.
+    static string[] ThreeParts(WorkshopItem first,Dictionary<ulong,WorkshopItem> items,string[] codes){
+        var name=Regex.Match(Plain(first.Title),@"(?i)^(.+?)\s*Part\s*1/3$");
+        if(!name.Success || first.Children.Length!=2 || !Complete(first,items))return null;
+        var ids=new[]{first.Id,first.Children[0],first.Children[1]};
+        if(ids.Distinct().Count()!=3)return null;
+        var urls=new string[3];
+        foreach(var id in ids){
+            var item=items[id];
+            var part=Regex.Match(Plain(item.Title),@"(?i)^(.+?)\s*Part\s*([1-3])/3$");
+            if(!part.Success || !String.Equals(name.Groups[1].Value,part.Groups[1].Value,StringComparison.OrdinalIgnoreCase) ||
+               item.Type!=0 || !item.Tags.Split(',').Contains("Campaigns") || item.Children.Length!=2 ||
+               !item.Children.OrderBy(x=>x).SequenceEqual(ids.Where(x=>x!=id).OrderBy(x=>x)) ||
+               !CodesFromDescription(item.Body).SequenceEqual(codes,StringComparer.OrdinalIgnoreCase))return null;
+            int index=Int32.Parse(part.Groups[2].Value)-1;
+            if(urls[index]!=null)return null;
+            urls[index]="https://steamcommunity.com/sharedfiles/filedetails/?id="+id;
+        }
+        return urls;
+    }
     static bool SameVersion(string left,string right){
         var a=Regex.Match(left,@"\d+(?:\.\d+)+");
         var b=Regex.Match(right,@"\d+(?:\.\d+)+");
@@ -186,6 +208,20 @@ internal sealed partial class MapCatalog {
             var entry=FromWorkshop(item,items);
             if(entry!=null)releases.Add(entry);
         }
+        var parts=new HashSet<ulong>();
+        foreach(var book in releases.Where(b=>b.PageVerified && b.Id!=0)){
+            var item=items[book.Id];
+            if(!Regex.IsMatch(Plain(item.Title),@"(?i)Part\s*1/3$"))continue;
+            // Preserve existing single-entry releases whose other packages are assets.
+            if(!item.Children.Any(id=>items.ContainsKey(id) && CodesFromDescription(items[id].Body).Length>0))continue;
+            book.Parts=ThreeParts(item,items,book.Codes);
+            book.PageVerified=book.Parts!=null;
+            if(book.Parts!=null){
+                foreach(var id in item.Children)parts.Add(id);
+                book.Title=Regex.Replace(book.Title,@"(?i)\s*[-:]?\s*Part\s*1/3$","").TrimEnd(':',' ');
+                book.English=Regex.Replace(book.English,@"(?i)\s*[-:]?\s*Part\s*1/3$","").TrimEnd(':',' ');
+            }
+        }
         // Treat a verified single-package edition and its linked split edition
         // as alternatives only when both advertise the same version and codes.
         var alternatives=new HashSet<ulong>();
@@ -202,12 +238,13 @@ internal sealed partial class MapCatalog {
         }
         var confirmed=new HashSet<string>(releases.Where(b=>b.Id!=0 || b.Campaign!="")
             .SelectMany(b=>b.Codes),StringComparer.OrdinalIgnoreCase);
-        foreach(var book in releases.Where(b=>!alternatives.Contains(b.Id))){
+        foreach(var book in releases.Where(b=>!alternatives.Contains(b.Id) && !parts.Contains(b.Id))){
             if(book.Campaign=="" && book.Id==0 && confirmed.Contains(book.Codes[0]))continue;
             for(int i=0;i<book.Codes.Length;i++){
                 string code=book.Codes[i],progress="["+(i+1)+"/"+book.Codes.Length+"]";
                 var info=new MapInfo{MapCode=code,Title=book.Title+(book.Codes.Length==1?"":" "+progress),EnglishName=book.English,
-                    Url=book.PageVerified?book.Url:"",Source=book.PageVerified?
+                    Parts=book.Parts,Url=book.PageVerified && book.Parts==null?book.Url:"",Source=book.Parts!=null?
+                        "创意工坊 · 三分包":book.PageVerified?
                         (book.Id!=0?"创意工坊 · 已核对":"GameMaps · 已核对"):"地图目录 · 版本待确认"};
                 var keys=new List<string>{code};
                 if(book.Campaign.Equals("atc2longdeadroad",StringComparison.OrdinalIgnoreCase) && book.Codes.Length==5 &&
@@ -221,7 +258,8 @@ internal sealed partial class MapCatalog {
                 foreach(string key in keys){
                     MapInfo old;
                     if(index.TryGetValue(key,out old)){
-                        if(old.MapCode!=info.MapCode || old.Url!=info.Url || old.Title!=info.Title)conflicts.Add(key);
+                        if(old.MapCode!=info.MapCode || old.Url!=info.Url || old.Title!=info.Title ||
+                           (old.Parts==null?info.Parts!=null:info.Parts==null || !old.Parts.SequenceEqual(info.Parts)))conflicts.Add(key);
                     }else index.Add(key,info);
                 }
             }

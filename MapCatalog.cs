@@ -7,6 +7,7 @@ using System.Collections.Generic;
 internal sealed class MapInfo {
     public bool ConflictingVersion;
     internal bool LocalGroupChapter, ConflictingGroupChapter;
+    internal string[] Parts;
     public string MapCode="", Title, Chapter="", Author="", Source="", Url="", Cover="", Code="";
     public string EnglishName="";
     public MapInfo Copy(){return (MapInfo)MemberwiseClone();}

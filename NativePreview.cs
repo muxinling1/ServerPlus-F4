@@ -20,6 +20,15 @@ internal static partial class Probe {
         const int EnglishCapacityOffset=1016, AvailabilityOffset=1020, EnglishChars=128;
         const int GroupOffset=Size+EnglishChars*2, GroupBytes=516;
         const int CatalogOffset=GroupOffset+GroupBytes, CatalogSize=20+1024*288;
+        const int LinksOffset=CatalogOffset+CatalogSize, LinkBytes=548, LinkFormat=0x314b4e4c;
+        static bool HasLinks(MemoryMappedViewAccessor view){
+            return view.Capacity>=LinksOffset+LinkBytes && view.ReadInt32(LinksOffset)==LinkFormat;
+        }
+        static string ReadText(MemoryMappedViewAccessor view,int offset,int chars){
+            var bytes=new byte[chars*2];
+            view.ReadArray(offset,bytes,0,bytes.Length);
+            return Encoding.Unicode.GetString(bytes).Split('\0')[0];
+        }
         volatile string[] rows=new string[0];
         MapUpdate updater;
         Task<MapUpdate.Status> updating;
@@ -126,6 +135,14 @@ internal static partial class Probe {
                 view.Write(128,0);Thread.MemoryBarrier();
                 view.WriteArray(132,b,0,b.Length);
                 view.Write(AvailabilityOffset,(int)availability);
+                if(HasLinks(view)){
+                    data.SetLength(0);
+                    bool split=map.Parts!=null && map.Url==map.Parts[0];
+                    FixedText(writer,split?map.Parts[1]:"",80);
+                    FixedText(writer,split?map.Parts[2]:"",80);
+                    b=data.ToArray();
+                    view.WriteArray(LinksOffset+228,b,0,b.Length);
+                }
                 if(pixels!=null)view.WriteArray(1024,pixels,0,Pixels);
                 if(view.Capacity>=Size+EnglishChars*2){
                     data.SetLength(0);
@@ -148,9 +165,8 @@ internal static partial class Probe {
                         if(UpdateCatalog(view))last=0;
                         int seq=view.ReadInt32(0);
                         if(!Visible || seq==0 || seq==last)continue;
-                        byte[] buf=new byte[96];view.ReadArray(8,buf,0,buf.Length);
-                        string raw=Encoding.Unicode.GetString(buf).Split('\0')[0];
-                        string campaign="",title="";
+                        string raw=ReadText(view,8,48);
+                        string campaign="",title="",website="",version="";
                         int chapter=0;
                         if(view.Capacity>=GroupOffset+GroupBytes){
                             var group=new byte[GroupBytes];
@@ -158,6 +174,10 @@ internal static partial class Probe {
                             campaign=Encoding.Unicode.GetString(group,0,256).Split('\0')[0];
                             title=Encoding.Unicode.GetString(group,256,256).Split('\0')[0];
                             chapter=BitConverter.ToInt32(group,512);
+                        }
+                        if(HasLinks(view)){
+                            website=ReadText(view,LinksOffset+4,80);
+                            version=ReadText(view,LinksOffset+164,32);
                         }
                         if(view.ReadInt32(0)!=seq)continue;
                         last=seq;
@@ -170,7 +190,7 @@ internal static partial class Probe {
                                 catalogRevision++;
                             }
                         }
-                        var map=catalog.LookupGroup(raw,campaign,title,chapter);
+                        var map=catalog.LookupGroup(raw,campaign,title,chapter,website,version);
                         var availability=catalog.Availability(raw,map);
                         string imageKey=PictureKey(map);
                         var hit=cache.Get(imageKey);
@@ -208,7 +228,7 @@ internal static partial class Probe {
         static int PreviewSize(MemoryMappedFile mapping){
             using(var header=mapping.CreateViewAccessor(0,1024)){
                 uint capacity=header.ReadUInt32(EnglishCapacityOffset);
-                if(capacity==0x20080)return CatalogOffset+CatalogSize;
+                if(capacity==0x20080)return 0;
                 if(capacity==0x10080)return GroupOffset+GroupBytes;
                 return capacity==EnglishChars?GroupOffset:Size;
             }
