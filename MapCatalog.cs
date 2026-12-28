@@ -7,6 +7,7 @@ using System.Collections.Generic;
 internal sealed class MapInfo {
     public bool ConflictingVersion;
     internal bool LocalGroupChapter, ConflictingGroupChapter;
+    internal bool AllowNativePage;
     internal string[] Parts;
     public string MapCode="", Title, Chapter="", Author="", Source="", Url="", Cover="", Code="";
     public string EnglishName="";
@@ -53,8 +54,11 @@ internal sealed partial class MapCatalog {
         return Skipped==0?MapAvailability.Missing:MapAvailability.Unknown;
     }
     internal static string InstallLabel(MapAvailability status,MapInfo item){
-        if(status==MapAvailability.Installed)return item.Source=="游戏自带"?"游戏自带":"本地已找到地图";
-        return status==MapAvailability.Missing?"本地未找到地图":"安装状态未知";
+        if(status==MapAvailability.Installed)return item.Source=="游戏自带"?"游戏自带":"本机已安装当前章节";
+        if(status==MapAvailability.Missing)return "本机未安装当前章节";
+        if(item.ConflictingVersion)return "待确认 · 版本冲突";
+        if(item.ConflictingGroupChapter)return "待确认 · 章节资料冲突";
+        return item.MapCode==""?"待确认 · 未定位章节文件":"待确认 · 本地文件需复查";
     }
     readonly Dictionary<string,MapInfo> maps=new Dictionary<string,MapInfo>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string,string> words=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);

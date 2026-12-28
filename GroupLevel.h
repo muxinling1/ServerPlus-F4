@@ -144,8 +144,8 @@ struct PendingMode {
     int priority,mode;
     bool conflict;
 };
-template<class Match>
-inline void collect(Manager* mgr,Symbols* keys,PendingMode* rows,int n,Match match){
+template<class Match,class Observe>
+inline void collect(Manager* mgr,Symbols* keys,PendingMode* rows,int n,Match match,Observe observe){
     int count=mgr->count();
     if(count<=0 || count>4096)return;
     const int server=keys->symbol("Server",false),game=keys->symbol("Game",false);
@@ -153,16 +153,24 @@ inline void collect(Manager* mgr,Symbols* keys,PendingMode* rows,int n,Match mat
     for(int i=0;i<count;i++){
         auto item=mgr->at(i);if(!item)continue;
         auto data=item->details(),sv=find(data,server);
-        if(!sv)continue;
         auto g=find(data,game);
+        if(!sv){observe(i,nullptr,g,-1);continue;}
+        int matched=-1;
         for(int k=2;k>=0;k--){
             auto address=value(find(sv,addresses[k]));
             if(!address || !*address || strnlen_s(address,32)>=32)continue;
             auto p=std::lower_bound(rows,rows+n,address,[](const PendingMode& a,const char* b){return strcmp(a.address,b)<0;});
-            if(p==rows+n || strcmp(p->address,address) || k+1<p->priority)continue;
+            if(p==rows+n || strcmp(p->address,address))continue;
+            if(matched<0)matched=int(p->index);
+            if(k+1<p->priority)continue;
             match(*p,g,k+1);
         }
+        observe(i,sv,g,matched);
     }
+}
+template<class Match>
+inline void collect(Manager* mgr,Symbols* keys,PendingMode* rows,int n,Match match){
+    collect(mgr,keys,rows,n,match,[](int,KV*,KV*,int){});
 }
 inline int indexRows(const Sheet& sheet,PendingMode* rows,bool includeKnown){
     int n=0;

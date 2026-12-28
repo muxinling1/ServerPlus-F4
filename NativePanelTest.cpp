@@ -156,9 +156,11 @@ int main(int argc,char** argv){
     puts("PASS: Nanning, Zengcheng versions, Bloody Pacific, wrong chapter total");
     assert(waitMap(L"白森林 [2/4]",false,4000));
     assert(wcscmp(preview.info.author,L"未提供") && validLink(preview.info.url));
-    assert(wcscmp(preview.info.installed,L"安装状态未知"));
+    assert(preview.availability!=MapAvailability::Unknown &&
+        !wcscmp(preview.info.installed,preview.availability==MapAvailability::Installed?
+            L"本机已安装当前章节":L"本机未安装当前章节"));
     printf("White Forest: GameMaps=%d localMap=%d notFound=%d\n",wcsstr(preview.info.url,L"/16814")!=nullptr,
-        !wcscmp(preview.info.installed,L"本地已找到地图"),!wcscmp(preview.info.installed,L"本地未找到地图"));
+        !wcscmp(preview.info.installed,L"本机已安装当前章节"),!wcscmp(preview.info.installed,L"本机未安装当前章节"));
     printf("White Forest remote cover: %s\n",waitMap(L"白森林 [2/4]",true,20000)?"OK":"unavailable");
     assert(waitMap(L"白森林 [2/5]",false,2500) && !*preview.info.url);
     assert(waitMap(L"bioshockrapturelevel2final",false,2500));

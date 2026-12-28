@@ -123,7 +123,7 @@ struct Preview {
         auto view=mapped.load();
         if(!view)return changed;
         InterlockedExchange(&view->heartbeat,static_cast<LONG>(GetTickCount()));
-        bool requested=*code || *group.title;
+        bool requested=*code || *group.title || *group.campaign || *group.page.url;
         if(changed || (requested && view->request!=token)){
             InterlockedExchange(&view->request,0);
             memset(view->raw,0,sizeof(view->raw));wcscpy_s(view->raw,code);

@@ -160,6 +160,18 @@ internal static partial class Probe {
         check("","testtrip",2,MapAvailability.Installed,"trip_end");
         check("Trip 2.0 [\uFFFD","TestTrip",2,MapAvailability.Installed,"trip_end");
         check("旅程 [1/2]","TestTrip",1,MapAvailability.Missing,"trip_start");
+        const string original="https://www.gamemaps.com/details/456";
+        var nativePage=catalog.LookupGroup("旅程 [2/2]","TestTrip","Trip 2.0",2,original);
+        AssertMap(nativePage.Url==original && nativePage.Source.Contains("组服提供") &&
+            catalog.Availability("旅程 [2/2]",nativePage)==MapAvailability.Installed,"native page with installed chapter");
+        var noTitle=catalog.LookupGroup("","TestTrip","",2,original);
+        AssertMap(noTitle.Url==original && catalog.Availability("",noTitle)==MapAvailability.Installed,
+            "native ID with local title");
+        AssertMap(catalog.LookupGroup("旅程 [2/2]","TestTrip","Trip 2.0",1,original).Url=="","no stale link after chapter conflict");
+        AssertMap(catalog.LookupGroup("旅程 [2/2]","TestTrip","Trip 2.0",2).Url=="","no page retained between servers");
+        AssertMap(catalog.LookupGroup("unused_input","","Campaign Title",1,original).Title=="Campaign Title","native title alone");
+        AssertMap(MapCatalog.InstallLabel(MapAvailability.Unknown,new MapInfo{ConflictingGroupChapter=true}).Contains("冲突"),
+            "installation detail explains contradictory chapter data");
         check("旅程 [2/2]","WrongId",2,MapAvailability.Unknown,null);
         check("旅程 [2/2]","TestTrip",1,MapAvailability.Unknown,null);
         check("旅程 [2/3]","TestTrip",2,MapAvailability.Unknown,null);
@@ -314,6 +326,10 @@ internal static partial class Probe {
         Func<string,int,string,string,MapInfo> resolve=(raw,chapter,url,version)=>
             catalog.LookupGroup(raw,"road","New Road",chapter,url,version,"Map author");
         var single=resolve("new_m2",2,workshop+12,"2.0");
+        var unverified=resolve("new_m2",2,workshop+999,"");
+        AssertMap(unverified.Url==workshop+999 && unverified.Source.Contains("待确认") &&
+            catalog.Availability("new_m2",unverified)==MapAvailability.Unknown,"uncorroborated page is not an install record");
+        AssertMap(resolve("new_m2",2,workshop+999+"&redirect=foo","").Url=="","noncanonical page blocked");
         AssertMap(single.Url==workshop+12 && single.Source.Contains("2.0") && single.Author=="Map author","single and metadata");
         AssertMap(resolve("new_m1",2,workshop+12,"2.0").Url=="" &&
             resolve("new_m2",2,workshop+12,"1.0").Url=="" && resolve("other_m2",2,workshop+12,"2.0").Url=="","bad chapter or version");

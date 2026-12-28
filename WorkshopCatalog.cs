@@ -22,6 +22,7 @@ internal sealed class CatalogEntry {
     public bool PageVerified,NeedsCodes,Priority;
     internal string[] Parts;
     internal string Version="",Reason="";
+    internal bool AllowNativePage;
     internal bool Collection;
 }
 
@@ -174,12 +175,16 @@ internal sealed partial class MapCatalog {
                                               Dictionary<ulong,WorkshopItem> items,string html){
         var matches=directory.Where(d=>d.Url==url && GoodCodes(d.Codes)).ToArray();
         var pending=new CatalogEntry{Url=url,Reason="缺少地图资料"};
+        if(matches.Length==0 && url.StartsWith("https://www.gamemaps.com/",StringComparison.Ordinal)){
+            pending.AllowNativePage=true;
+            return pending;
+        }
         if(matches.Length>1){pending.Reason="多个版本待确认";return pending;}
         var known=matches.FirstOrDefault();
         if(url.StartsWith("https://www.gamemaps.com/",StringComparison.Ordinal)){
             if(known==null)return pending;
             if(!known.PageVerified && (html==null || !VerifyWebsite(known,html))){
-                pending.Reason="网页缺少章节证据";return pending;
+                pending.AllowNativePage=true;pending.Reason="网页缺少章节证据";return pending;
             }
             return new CatalogEntry{Url=url,Title=known.Title,English=known.English,Campaign=known.Campaign,
                 Codes=known.Codes,PageVerified=true};
@@ -187,7 +192,7 @@ internal sealed partial class MapCatalog {
         ulong id;
         WorkshopItem item;
         if(!UInt64.TryParse(url.Substring(url.IndexOf('=')+1),out id) || !items.TryGetValue(id,out item)){
-            pending.Reason="工坊资料待查询";return pending;
+            pending.AllowNativePage=true;pending.Reason="工坊资料待查询";return pending;
         }
         var name=Plain(item.Title);
         var codes=CodesFromDescription(item.Body);
@@ -221,7 +226,10 @@ internal sealed partial class MapCatalog {
         }else if(!Complete(item,items)){
             pending.Reason="分包或依赖待确认";return pending;
         }
-        if(!GoodCodes(codes)){pending.Reason="缺少章节代码";return pending;}
+        if(!GoodCodes(codes)){
+            pending.AllowNativePage=item.Type==0 && item.Children.Length==0;
+            pending.Reason="缺少章节代码";return pending;
+        }
         if(name=="" || name.Length>128){pending.Reason="作品名称待确认";return pending;}
         var entry=new CatalogEntry{Url=url,Id=id,Title=known==null?name:known.Title,
             English=known==null?"":known.English,Campaign=known==null?"":known.Campaign,

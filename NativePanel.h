@@ -22,8 +22,8 @@ struct Panel {
     int modeFilter=0;
     DWORD modeStart=0;
     unsigned modePass=0;
-#ifdef SERVER_PLUS_MAP_COMPARE
     DWORD selectionStart=0;
+    unsigned selectionPass=0;
     unsigned selectionVersion=0;
     Endpoint selectionTarget=0;
     bool selectionDue(DWORD now){
@@ -32,11 +32,10 @@ struct Panel {
             selectionTarget=0;
             return false;
         }
-        if(!active || phase!=Ready || version!=revision.load() || now-selectionStart<500)return false;
-        selectionTarget=0;
+        if(!active || phase!=Ready || version!=revision.load() || now-selectionStart<(selectionPass?2500u:500u))return false;
+        if(++selectionPass==2)selectionTarget=0;
         return true;
     }
-#endif
     wchar_t modeLabel[32]{};
     int page=0,selected=-1;
     unsigned version=0;
@@ -177,7 +176,7 @@ struct Panel {
         auto has=[&](const wchar_t* s){return FindNLSStringEx(LOCALE_NAME_INVARIANT,FIND_FROMSTART|NORM_IGNORECASE,s,-1,query,-1,nullptr,nullptr,nullptr,0)>=0;};
         wchar_t endpoint[64];formatAddress(r,endpoint);
         const auto& hint=groupMaps[&r-sheet.rows];
-        return has(r.name)||has(r.map)||has(r.raw)||has(hint.title)||has(endpoint)||has(modeName(r.mode));
+        return has(r.name)||has(r.map)||has(r.raw)||has(hint.title)||has(hint.campaign)||has(endpoint)||has(modeName(r.mode));
     }
     void clearSelection(){
         if(pendingKey){
@@ -350,9 +349,18 @@ struct Panel {
             if(!liveSelection())joinTarget=0;
             return true;
         }
+        if(selectionDue(GetTickCount())){
 #ifdef SERVER_PLUS_MAP_COMPARE
-        if(selectionDue(GetTickCount()))MapCompare::capture(sheet,version,4,selected);
+            bool updated=MapCompare::capture(sheet,version,3+selectionPass,selected,groupMaps,hasDetails());
+#else
+            bool updated=GroupLevel::supplementMaps(sheet,groupMaps,selected);
 #endif
+            if(updated){
+                publishCandidates();
+                if(*query)rebuild();
+                return true;
+            }
+        }
         if(enriched)return true;
         return changed || mapsChanged;
     }
@@ -458,13 +466,12 @@ struct Panel {
             if(action<rowId+perPage && at<count){
                 selected=view[at];selectedIp=sheet.rows[selected].ip;selectedPort=sheet.rows[selected].port;
                 Endpoint k=key(sheet.rows[selected]);
-#ifdef SERVER_PLUS_MAP_COMPARE
                 if(liveSelection() && phase==Ready && version==revision.load()){
                     selectionTarget=k;
                     selectionVersion=version;
                     selectionStart=GetTickCount();
+                    selectionPass=0;
                 }
-#endif
                 if(joinTarget!=k)joinTarget=0;
                 doubleJoin=!joinTarget && mouse && lastKey==k && nowClick-lastTime<=GetDoubleClickTime() &&
                     abs(point.x-lastPoint.x)<=GetSystemMetrics(SM_CXDOUBLECLK) &&
@@ -582,8 +589,7 @@ struct Panel {
             swprintf_s(origin,L"来源  %s",valid?m.source:L"—");
             label(736,378+shift,268,creator);label(736,402+shift,268,origin);
             bool official=valid && !wcscmp(m.installed,L"游戏自带");
-            if(!official)label(736,426+shift,268,valid && preview.availability==MapAvailability::Missing
-                ?L"本机未安装当前章节":valid?m.installed:L"等待本地检查");
+            if(!official)label(736,426+shift,268,valid?m.installed:L"等待本地检查");
             int linkY=hasEnglish && hasChapter?474:454;
             if(valid && validLink(m.url)){
                 const wchar_t* action=wcsstr(m.url,L"gamemaps.com")?L"查看 GameMaps":

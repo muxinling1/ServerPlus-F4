@@ -36,26 +36,42 @@ inline void readWebsite(KV* field,Page& probe){
         probe.website=Website::Empty;
         return;
     }
-    wchar_t url[256]{};
+    wchar_t url[512]{};
     copyText(url,field);
+    if(wcspbrk(url,L"\r\n\t\\ "))return;
     wchar_t* path=url;
     if(!_wcsnicmp(path,L"https://",8))path+=8;
     else if(!_wcsnicmp(path,L"http://",7))path+=7;
-    else return;
-    const wchar_t* prefixes[]={L"steamcommunity.com/sharedfiles/filedetails/?id=",
-        L"steamcommunity.com/workshop/filedetails/?id=",L"steamcommunity.com/sharedfiles/filedetails?id=",
-        L"steamcommunity.com/workshop/filedetails?id=",L"www.gamemaps.com/details/",L"gamemaps.com/details/"};
-    for(auto prefix:prefixes){
-        size_t length=wcslen(prefix);
-        if(_wcsnicmp(path,prefix,length))continue;
-        bool gameMaps=wcsstr(prefix,L"gamemaps.com")!=nullptr;
-        auto digits=path+length;
-        size_t n=wcslen(digits);
-        if(gameMaps && n && digits[n-1]==L'/')digits[n-1]=0;
-        probe.pageId=number(digits,gameMaps?12:20);
-        if(probe.pageId)probe.website=gameMaps?Website::GameMaps:Website::Workshop;
+    else if(!wcsncmp(path,L"//",2))path+=2;
+    else if(wcschr(path,L':'))return;
+    if(auto hash=wcschr(path,L'#'))*hash=0;
+    if(!_wcsnicmp(path,L"www.",4))path+=4;
+    // Reconstruct only a public item ID. Never forward tracking or redirect parameters.
+    if(!_wcsnicmp(path,L"steamcommunity.com/",19)){
+        auto query=wcschr(path,L'?');
+        if(!query)return;
+        *query++=0;
+        if(path[wcslen(path)-1]==L'/')path[wcslen(path)-1]=0;
+        if(_wcsicmp(path,L"steamcommunity.com/sharedfiles/filedetails") &&
+           _wcsicmp(path,L"steamcommunity.com/workshop/filedetails"))return;
+        while(query && *query){
+            auto arg=query;
+            query=wcschr(arg,L'&');
+            if(query)*query++=0;
+            if(_wcsnicmp(arg,L"id=",3))continue;
+            if(probe.pageId || !(probe.pageId=number(arg+3))){probe.pageId=0;return;}
+        }
+        if(probe.pageId)probe.website=Website::Workshop;
         return;
     }
+    if(auto query=wcschr(path,L'?'))*query=0;
+    constexpr wchar_t prefix[]=L"gamemaps.com/details/";
+    if(_wcsnicmp(path,prefix,_countof(prefix)-1))return;
+    auto digits=path+_countof(prefix)-1;
+    size_t n=wcslen(digits);
+    if(n && digits[n-1]==L'/')digits[n-1]=0;
+    probe.pageId=number(digits,12);
+    if(probe.pageId)probe.website=Website::GameMaps;
 }
 inline unsigned long long readId(KV* field){
     if(!field)return 0;
@@ -74,13 +90,13 @@ inline GroupPage downloadPage(KV* website,KV* builtin,KV* version,KV* workshop){
     GroupPage result{};
     wchar_t flag[4]{};
     copyText(flag,builtin);
-    if(!builtin || (builtin->type==2?builtin->number!=0:wcscmp(flag,L"0")!=0))return result;
+    if(builtin && (builtin->type==2?builtin->number!=0:wcscmp(flag,L"0")!=0))return result;
     copyText(result.version,version);
     if(version && version->type==2)swprintf_s(result.version,L"%d",version->number);
     Page page{};
     readWebsite(website,page);
     auto id=readId(workshop);
-    if(!page.pageId && id && (page.website==Website::Missing || page.website==Website::Empty))
+    if(!page.pageId && id)
         page={Website::Workshop,id};
     if(!page.pageId || (id && page.website==Website::Workshop && page.pageId!=id))return result;
     const auto format=page.website==Website::Workshop?
@@ -137,7 +153,7 @@ inline bool usable(const wchar_t* text){
     return true;
 }
 inline bool compatible(const Row& row,const Details& data){
-    if(!row.live || !usable(data.title) || !usable(data.campaign))return false;
+    if(!row.live || (!usable(data.title) && !usable(data.campaign)))return false;
     const auto bracket=wcschr(row.raw,L'[');
     if(bracket && data.chapter){
         wchar_t* end=nullptr;
@@ -157,8 +173,11 @@ inline bool compatible(const Row& row,const Details& data){
 template<class Match> inline GroupHint hintFor(const Row& row,const Match& match){
     GroupHint hint{};
     if(match.conflict || !compatible(row,match.native))return hint;
-    wcscpy_s(hint.title,match.native.title);
-    wcscpy_s(hint.campaign,match.native.campaign);
+    if(usable(match.native.title))wcscpy_s(hint.title,match.native.title);
+    // Keep unresolved localization keys distinct from an absent title.
+    // Only the latter may be recovered from a unique local mission ID.
+    else if(*match.native.title)wcscpy_s(hint.title,L"#");
+    if(usable(match.native.campaign))wcscpy_s(hint.campaign,match.native.campaign);
     hint.chapter=match.native.chapter;
     hint.page=match.native.page;
     if(usable(match.native.author))wcscpy_s(hint.author,match.native.author);
@@ -176,10 +195,16 @@ template<class Match> inline bool applyHints(Sheet& sheet,PendingMode* rows,int 
     }
     return changed;
 }
-inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints){
+inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints,int selected=-1){
     static PendingMode rows[1024];
     static MapMatch matches[1024];
     int n=indexRows(sheet,rows,true);
+    if(selected>=0){
+        auto p=std::find_if(rows,rows+n,[&](const PendingMode& row){return row.index==unsigned(selected);});
+        if(p==rows+n)return false;
+        rows[0]=*p;
+        n=1;
+    }
     for(int i=0;i<n;i++)matches[rows[i].index]={};
     const Fields fields(keys);
     const int mode=keys->symbol("mode",false);
@@ -187,19 +212,26 @@ inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints){
         record(matches[p.index],fields.read(game),priority);
         recordMode(p,game,priority,mode);
     });
+    if(selected>=0){
+        if(!matches[selected].priority)return false;
+        auto next=hintFor(sheet.rows[selected],matches[selected]);
+        if(!memcmp(&hints[selected],&next,sizeof(next)))return false;
+        hints[selected]=next;
+        return true;
+    }
     return applyHints(sheet,rows,n,matches,hints);
 }
-inline bool supplementMaps(Sheet& sheet,GroupHint* hints){
+inline bool supplementMaps(Sheet& sheet,GroupHint* hints,int selected=-1){
     if(disabled || !sheet.count || sheet.magic==cachedMagic)return false;
     __try{
         Manager* mgr;Symbols* keys;
-        return interfaces(mgr,keys) && fillMaps(sheet,mgr,keys,hints);
+        return interfaces(mgr,keys) && fillMaps(sheet,mgr,keys,hints,selected);
     }__except(EXCEPTION_EXECUTE_HANDLER){disabled=true;return false;}
 }
 // Only replace unresolved labels. Preserve the original Steam value for the detail view.
 inline const wchar_t* mapLabel(const Row& row,const GroupHint& hint,wchar_t (&out)[160]){
     const bool broken=wcschr(row.raw,L'\ufffd')!=nullptr;
-    if(!*hint.title || (!broken && *row.raw && wcscmp(row.map,row.raw)))return row.map;
+    if(!usable(hint.title) || (!broken && *row.raw && wcscmp(row.map,row.raw)))return row.map;
     const auto bracket=wcschr(row.raw,L'[');
     if(!broken && bracket && wcschr(bracket,L']'))return row.map;
     const wchar_t* title=hint.title;

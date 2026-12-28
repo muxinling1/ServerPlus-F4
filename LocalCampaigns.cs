@@ -133,13 +133,31 @@ internal sealed partial class MapCatalog {
         if(actual==cn || actual==en || actual==cn+en || actual==en+cn)return true;
         return page.Title.Split('|').Any(x=>GroupName(x)==actual);
     }
-    static MapInfo PendingPage(MapInfo map,string reason){
+    static MapInfo PendingPage(MapInfo map,string reason,bool allowOriginal=false){
         if(map.Url!="" || map.Source=="游戏自带")return map;
         var copy=map.Copy();
         copy.Source=reason;
+        copy.AllowNativePage=allowOriginal;
         return copy;
     }
     public MapInfo LookupGroup(string raw,string campaign,string title,int chapter,string website="",string version="",string author=""){
+        var map=ResolveGroup(raw,campaign,title,chapter,website,version,author);
+        if(map.Url!="" || String.IsNullOrEmpty(website) || website!=SafeUrl(website) ||
+           map.ConflictingVersion || map.ConflictingGroupChapter ||
+           (!UsableGroupField(campaign??"") && !UsableGroupField(title??"")))return map;
+        if(!map.AllowNativePage)return map;
+        // A native page is a navigation hint, not evidence of an installed BSP.
+        // Never turn a later package into a standalone download.
+        CatalogEntry release;
+        if(groupPages.TryGetValue(website,out release) && release.Parts!=null)return map;
+        MapInfo known;
+        if(online.TryGetValue(MapCode(raw),out known) && known.Parts!=null)return map;
+        var result=map.Copy();
+        result.Url=website;
+        result.Source="组服提供 · 版本待确认";
+        return result;
+    }
+    MapInfo ResolveGroup(string raw,string campaign,string title,int chapter,string website,string version,string author){
         var map=LookupGroupMap(raw,campaign,title,chapter);
         if(map.Source=="游戏自带")return map;
         if(UsableGroupField(author??"") && map.Author==""){
@@ -158,18 +176,18 @@ internal sealed partial class MapCatalog {
         if(website!=SafeUrl(website))return map;
         if(map.ConflictingVersion || map.ConflictingGroupChapter || map.Source.Contains("重名") || ambiguous.Contains(code))
             return PendingPage(map,"版本或章节冲突");
-        if(!UsableGroupField(title??"") || !UsableGroupField(campaign??""))return PendingPage(map,"缺少战役信息");
+        if(!UsableGroupField(title??"") || !UsableGroupField(campaign??""))return PendingPage(map,"缺少战役信息",true);
         CatalogEntry page=reviewedReleases.FirstOrDefault(x=>x.Url==website);
         CatalogEntry details;
         groupPages.TryGetValue(website,out details);
         if(page==null)page=details;
-        if(page==null)return PendingPage(map,"链接待核对");
-        if(!page.PageVerified)return PendingPage(map,page.Reason);
+        if(page==null)return PendingPage(map,"链接待核对",true);
+        if(!page.PageVerified)return PendingPage(map,page.Reason,page.AllowNativePage);
         if(page.Campaign!="" && !page.Campaign.Equals(campaign,StringComparison.OrdinalIgnoreCase))
             return PendingPage(map,"战役标识不符");
         if(!SameGroupName(title,page) && (page.Campaign=="" || !SameGroupName(title,details??page)))
             return PendingPage(map,"战役名称不符");
-        if(chapter<1 || chapter>page.Codes.Length)return PendingPage(map,"章节待确认");
+        if(chapter<1 || chapter>page.Codes.Length)return PendingPage(map,"章节待确认",chapter==0);
         if(!SameVersion(version??"",page.Version) || !SameVersion(title,page.Title) ||
            !SameVersion(title,page.Version) || !SameVersion(version??"",page.Title))
             return PendingPage(map,"版本冲突");
@@ -188,7 +206,7 @@ internal sealed partial class MapCatalog {
             codeMatch=prefix.Length>=4 && (GroupName(title).StartsWith(prefix,StringComparison.Ordinal) ||
                 (GroupName(page.Title)+GroupName(page.English)).StartsWith(prefix,StringComparison.Ordinal));
         }
-        if(!codeMatch)return PendingPage(map,"章节代码待核对");
+        if(!codeMatch)return PendingPage(map,"章节代码待核对",code=="" || code.Contains("\uFFFD"));
         if(page.Parts!=null){
             MapInfo release;
             var actual=details!=null && details.PageVerified?details.Parts:
@@ -215,6 +233,19 @@ internal sealed partial class MapCatalog {
         campaign=(campaign??"").Trim();
         title=(title??"").Trim();
         var direct=LookupMap(input);
+        if(title=="" && UsableGroupField(campaign)){
+            LocalCampaign owned;
+            if(localCampaigns.TryGetValue(campaign,out owned) && owned!=null && UsableGroupField(owned.Title))
+                title=owned.Title;
+        }
+        if(!UsableGroupField(campaign) && UsableGroupField(title) && direct.Source=="未找到对应附件" &&
+           chapter>=0 && chapter<=999 && !input.Contains("\uFFFD")){
+            var visible=Regex.Match(Alias(input),@"\[(\d+)/(\d+)\]$");
+            int part,total;
+            if(visible.Success && (!ValidGroupProgress(visible,out part,out total) || (chapter>0 && part!=chapter)))
+                return UncertainGroupChapter(direct);
+            return LookupGroupDetails(input,"",title,chapter,visible,direct);
+        }
         if(!UsableGroupField(campaign) || !UsableGroupField(title) || chapter<0 || chapter>999)
             return WithVerifiedLocalAlias(input,direct);
         var progress=Regex.Match(Alias(input),@"\[(\d+)/(\d+)\]$");
