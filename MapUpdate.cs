@@ -26,6 +26,44 @@ internal static partial class Probe {
         readonly Func<string,byte[]> fetch;
         State state;
         internal Dictionary<string,MapInfo> Index {get;private set;}
+        // Group pages are evidence for the current session only. Never write a
+        // server's proposed page into the persistent map directory.
+        readonly Dictionary<string,CatalogEntry> reviewed=new Dictionary<string,CatalogEntry>();
+        DateTime reviewDay;
+        internal Dictionary<string,CatalogEntry> ReviewGroups(string[] urls,DateTime now){
+            if(reviewDay==default(DateTime) || now-reviewDay>=TimeSpan.FromDays(1) || now<reviewDay){
+                reviewed.Clear();
+                reviewDay=now;
+            }
+            var pages=urls.Where(x=>!String.IsNullOrEmpty(x) && MapCatalog.SafeUrl(x)==x)
+                .Distinct().Where(x=>!reviewed.ContainsKey(x)).ToArray();
+            if(pages.Length==0)return new Dictionary<string,CatalogEntry>(reviewed);
+            var copy=new State{Directory=state.Directory,Items=new Dictionary<string,WorkshopItem>(state.Items)};
+            var ids=pages.Where(x=>x.StartsWith("https://steamcommunity.com/",StringComparison.Ordinal))
+                .Select(x=>{ulong id;return UInt64.TryParse(x.Substring(x.IndexOf('=')+1),out id)?id:0;})
+                .Where(x=>x!=0).ToArray();
+            var requested=new HashSet<ulong>();
+            for(int depth=0;ids.Length>0 && depth<8;depth++){
+                var batch=ids.Where(x=>requested.Add(x)).Take(1024).ToArray();
+                for(int i=0;i<batch.Length;i+=50){
+                    if(query==null)continue;
+                    try{ReadDetails(copy,batch.Skip(i).Take(50).ToArray());}
+                    catch(Exception){/* Retain cached evidence if Steam is offline. */}
+                }
+                ids=batch.Where(x=>copy.Items.ContainsKey(x.ToString()))
+                    .SelectMany(x=>copy.Items[x.ToString()].Children).Distinct().ToArray();
+            }
+            var items=copy.Items.Values.ToDictionary(x=>x.Id);
+            foreach(string url in pages){
+                string html=null;
+                if(fetch!=null && url.StartsWith("https://www.gamemaps.com/",StringComparison.Ordinal) &&
+                   copy.Directory.Any(x=>x.Url==url && !x.PageVerified)){
+                    try{html=Encoding.UTF8.GetString(fetch(url));}catch(Exception){}
+                }
+                reviewed[url]=MapCatalog.GroupRelease(url,copy.Directory,items,html);
+            }
+            return new Dictionary<string,CatalogEntry>(reviewed);
+        }
         internal MapUpdate(string folder,Func<int,int,ulong[],WorkshopQuery.Batch> query,Func<string,byte[]> fetch){
             path=Path.Combine(folder,"map-index-v1.json");
             this.query=query;
@@ -174,6 +212,7 @@ internal static partial class Probe {
             }
         }
         internal Status Run(DateTime now,string[] currentMaps){
+            reviewed.Clear();
             state.LastAttempt=now.Ticks;
             Save(state);
             // Work on a private copy. A failed query cannot publish a half-built

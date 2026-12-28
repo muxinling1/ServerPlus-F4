@@ -19,13 +19,26 @@ struct GroupPage {
 };
 struct GroupHint : GroupIdentity {
     GroupPage page;
+    wchar_t author[80];
 };
 struct LinkMemory {
     ULONG format;
     GroupPage page;
-    wchar_t extra[2][80];
+    wchar_t reserved[2][80];
 };
 constexpr ULONG linkFormat=0x314b4e4c;
+constexpr ULONG batchFormat=0x324b4e4c;
+struct Candidate {
+    GroupHint hint;
+    wchar_t raw[48];
+};
+struct GroupBatch {
+    ULONG format;
+    volatile LONG revision,count;
+    wchar_t author[80];
+    ULONG split;
+    Candidate rows[1024];
+};
 struct CatalogLabel { wchar_t raw[48],label[96]; };
 struct CatalogMemory {
     volatile LONG request,ack,status,revision,count;
@@ -45,13 +58,16 @@ struct PreviewMemory {
     GroupIdentity group;
     CatalogMemory catalog;
     LinkMemory links;
+    GroupBatch batch;
 };
 static_assert(offsetof(PreviewMemory,response)==128 && offsetof(PreviewMemory,englishCapacity)==1016 &&
     offsetof(PreviewMemory,availability)==1020 &&
     offsetof(PreviewMemory,rgba)==1024 && offsetof(PreviewMemory,englishName)==1024+256*128*4 &&
     offsetof(PreviewMemory,group)==132352 && sizeof(GroupIdentity)==516 &&
     offsetof(PreviewMemory,catalog)==132868 && sizeof(CatalogLabel)==288 &&
-    offsetof(PreviewMemory,links)==427800 && sizeof(LinkMemory)==548,"preview IPC layout");
+    offsetof(PreviewMemory,links)==427800 && sizeof(LinkMemory)==548 &&
+    offsetof(PreviewMemory,batch)==428348 && offsetof(GroupBatch,rows)==176 &&
+    sizeof(Candidate)==996,"preview IPC layout");
 inline bool validLink(const wchar_t* url){
     if(!wcscmp(url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=2822676401&l=english"))return true;
     const wchar_t* prefixes[]={L"https://steamcommunity.com/sharedfiles/filedetails/?id=",L"https://www.gamemaps.com/details/"};
@@ -70,7 +86,7 @@ struct Preview {
     wchar_t current[48]{};
     GroupHint group{};
     PreviewInfo info{};
-    wchar_t extra[2][80]{};
+    bool split=false;
     MapAvailability availability=MapAvailability::Unknown;
     wchar_t englishName[128]{};
     BYTE pixels[256*128*4]{};
@@ -89,6 +105,7 @@ struct Preview {
         InterlockedExchange(&view->response,0);
         view->englishCapacity=0x20080;
         view->links.format=linkFormat;
+        view->batch.format=batchFormat;
         mapped.store(view);
     }
     void stop(){
@@ -100,7 +117,7 @@ struct Preview {
         bool changed=refresh || wcscmp(current,code)!=0 || memcmp(&group,&hint,sizeof(group))!=0;
         if(changed){
             group=hint;
-            memset(extra,0,sizeof(extra));
+            split=false;
             wcscpy_s(current,code);info={};englishName[0]=0;shown=false;since=GetTickCount();++serial;
             availability=MapAvailability::Unknown;
             token=token==LONG_MAX?1:token+1;
@@ -114,14 +131,15 @@ struct Preview {
             memset(view->raw,0,sizeof(view->raw));wcscpy_s(view->raw,code);
             view->group=group;
             view->links.page=group.page;
-            memset(view->links.extra,0,sizeof(view->links.extra));
+            memcpy(view->batch.author,group.author,sizeof(group.author));
+            view->batch.split=0;
+            memset(view->links.reserved,0,sizeof(view->links.reserved));
             InterlockedExchange(&view->request,requested?token:0);
         }
         if(!requested || view->response!=token || shown)return changed;
         MemoryBarrier();
         PreviewInfo next=view->info;
-        wchar_t parts[2][80];
-        memcpy(parts,view->links.extra,sizeof(parts));
+        bool multi=view->batch.split==1;
         auto status=static_cast<MapAvailability>(view->availability);
         wchar_t nextEnglish[128];
         memcpy(nextEnglish,view->englishName,sizeof(nextEnglish));
@@ -131,29 +149,17 @@ struct Preview {
         if(view->response!=token || next.state<0 || next.state>2)return changed;
         next.title[95]=next.chapter[79]=next.author[79]=next.source[55]=next.installed[47]=next.url[79]=0;
         if(!validLink(next.url))next.url[0]=0;
-        if(*parts[0] || *parts[1]){
-            parts[0][79]=parts[1][79]=0;
-            if(!validLink(parts[0]) || !validLink(parts[1]) || !*next.url ||
-               !wcsstr(next.url,L"steamcommunity.com/") || !wcsstr(parts[0],L"steamcommunity.com/") ||
-               !wcsstr(parts[1],L"steamcommunity.com/") || !wcscmp(parts[0],parts[1]) ||
-               !wcscmp(next.url,parts[0]) || !wcscmp(next.url,parts[1])){
-                next.url[0]=0;
-                memset(parts,0,sizeof(parts));
-            }
-        }
         if(status!=MapAvailability::Installed && status!=MapAvailability::Missing)status=MapAvailability::Unknown;
-        if(memcmp(&next,&info,sizeof(info))!=0 || memcmp(parts,extra,sizeof(parts)) ||
+        if(memcmp(&next,&info,sizeof(info))!=0 || multi!=split ||
            wcscmp(nextEnglish,englishName) || status!=availability){
-            memcpy(extra,parts,sizeof(parts));
+            split=multi;
             availability=status;
             info=next;wcscpy_s(englishName,nextEnglish);shown=info.state==2;++serial;return true;
         }
         return changed;
     }
-    bool url(char (&dest)[256],unsigned part=0)const{
-        if(part>2 || (part && !*extra[0]))return false;
-        const auto link=part?extra[part-1]:info.url;
-        return validLink(link) && WideCharToMultiByte(CP_UTF8,0,link,-1,dest,256,nullptr,nullptr)>0;
+    bool url(char (&dest)[256])const{
+        return validLink(info.url) && WideCharToMultiByte(CP_UTF8,0,info.url,-1,dest,256,nullptr,nullptr)>0;
     }
 };
 inline Preview preview;

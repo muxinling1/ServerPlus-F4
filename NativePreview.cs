@@ -6,6 +6,7 @@ using System.Threading;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
@@ -21,6 +22,10 @@ internal static partial class Probe {
         const int GroupOffset=Size+EnglishChars*2, GroupBytes=516;
         const int CatalogOffset=GroupOffset+GroupBytes, CatalogSize=20+1024*288;
         const int LinksOffset=CatalogOffset+CatalogSize, LinkBytes=548, LinkFormat=0x314b4e4c;
+        const int BatchOffset=LinksOffset+LinkBytes, BatchHeader=176, CandidateBytes=996;
+        static bool HasBatch(MemoryMappedViewAccessor view){
+            return view.Capacity>=BatchOffset+BatchHeader+1024*CandidateBytes && view.ReadInt32(BatchOffset)==0x324b4e4c;
+        }
         static bool HasLinks(MemoryMappedViewAccessor view){
             return view.Capacity>=LinksOffset+LinkBytes && view.ReadInt32(LinksOffset)==LinkFormat;
         }
@@ -32,6 +37,30 @@ internal static partial class Probe {
         volatile string[] rows=new string[0];
         MapUpdate updater;
         Task<MapUpdate.Status> updating;
+        Task<Dictionary<string,CatalogEntry>> reviewing;
+        int batchRevision;
+        string[] candidates=new string[0];
+        bool reviewPending;
+        void ReadCandidates(MemoryMappedViewAccessor view){
+            if(!HasBatch(view))return;
+            int revision=view.ReadInt32(BatchOffset+4);
+            if(revision==0 || revision%2!=0 || revision==batchRevision)return;
+            int count=view.ReadInt32(BatchOffset+8);
+            if(count<0 || count>1024)return;
+            var urls=new HashSet<string>();
+            for(int i=0;i<count;i++){
+                string url=ReadText(view,BatchOffset+BatchHeader+i*CandidateBytes+516,80);
+                if(url!="" && url==MapCatalog.SafeUrl(url))urls.Add(url);
+            }
+            Thread.MemoryBarrier();
+            if(view.ReadInt32(BatchOffset+4)!=revision)return;
+            batchRevision=revision;
+            var next=urls.OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+            if(!next.SequenceEqual(candidates)){
+                candidates=next;
+                reviewPending=next.Length!=0;
+            }
+        }
         readonly Semaphore network=new Semaphore(2,2);
         internal volatile bool Visible;
         public PreviewWorker(MapCatalog c,string p){catalog=c;prefix=p;}
@@ -64,6 +93,15 @@ internal static partial class Probe {
             if(updater==null || view.Capacity<CatalogOffset+CatalogSize)return false;
             var current=rows;
             bool changed=false;
+            ReadCandidates(view);
+            if(reviewing!=null && reviewing.IsCompleted){
+                if(reviewing.IsFaulted)GC.KeepAlive(reviewing.Exception);
+                else if(!reviewing.IsCanceled){
+                    catalog.groupPages=reviewing.Result;
+                    changed=true;
+                }
+                reviewing=null;
+            }
             if(updating!=null && updating.IsCompleted){
                 var status=updating.IsFaulted || updating.IsCanceled?MapUpdate.Status.Failed:updating.Result;
                 if(updating.IsFaulted)GC.KeepAlive(updating.Exception);
@@ -71,6 +109,7 @@ internal static partial class Probe {
                 if(status!=MapUpdate.Status.Failed){
                     catalog.online=updater.Index;
                     changed=true;
+                    reviewPending=candidates.Length!=0;
                 }
                 view.Write(CatalogOffset+8,(int)status);
             }
@@ -80,10 +119,14 @@ internal static partial class Probe {
             }
             int request=view.ReadInt32(CatalogOffset);
             bool manual=request!=view.ReadInt32(CatalogOffset+4);
-            if(updating==null && (manual || (current.Length!=0 && Visible && updater.Due(DateTime.UtcNow)))){
+            if(updating==null && reviewing==null && (manual || (current.Length!=0 && Visible && updater.Due(DateTime.UtcNow)))){
                 view.Write(CatalogOffset+8,(int)MapUpdate.Status.Updating);
                 if(manual)view.Write(CatalogOffset+4,request);
                 updating=Task.Factory.StartNew(()=>updater.Run(DateTime.UtcNow,current));
+            }else if(updating==null && reviewing==null && reviewPending && Visible){
+                var pages=candidates;
+                reviewPending=false;
+                reviewing=Task.Factory.StartNew(()=>updater.ReviewGroups(pages,DateTime.UtcNow));
             }
             return changed;
         }
@@ -135,14 +178,7 @@ internal static partial class Probe {
                 view.Write(128,0);Thread.MemoryBarrier();
                 view.WriteArray(132,b,0,b.Length);
                 view.Write(AvailabilityOffset,(int)availability);
-                if(HasLinks(view)){
-                    data.SetLength(0);
-                    bool split=map.Parts!=null && map.Url==map.Parts[0];
-                    FixedText(writer,split?map.Parts[1]:"",80);
-                    FixedText(writer,split?map.Parts[2]:"",80);
-                    b=data.ToArray();
-                    view.WriteArray(LinksOffset+228,b,0,b.Length);
-                }
+                if(HasBatch(view))view.Write(BatchOffset+172,map.Parts!=null && map.Url==map.Parts[0]?1:0);
                 if(pixels!=null)view.WriteArray(1024,pixels,0,Pixels);
                 if(view.Capacity>=Size+EnglishChars*2){
                     data.SetLength(0);
@@ -179,6 +215,7 @@ internal static partial class Probe {
                             website=ReadText(view,LinksOffset+4,80);
                             version=ReadText(view,LinksOffset+164,32);
                         }
+                        string author=HasBatch(view)?ReadText(view,BatchOffset+12,80):"";
                         if(view.ReadInt32(0)!=seq)continue;
                         last=seq;
                         if(catalog.FilesChanged()){
@@ -186,11 +223,13 @@ internal static partial class Probe {
                             lock(catalogLock){
                                 updated.remote=catalog.remote;
                                 updated.online=catalog.online;
+                                updated.groupPages=catalog.groupPages;
                                 catalog=updated;
                                 catalogRevision++;
                             }
                         }
-                        var map=catalog.LookupGroup(raw,campaign,title,chapter,website,version);
+                        var map=HasLinks(view)?catalog.LookupGroup(raw,campaign,title,chapter,website,version,author):
+                            catalog.LookupGroupMap(raw,campaign,title,chapter);
                         var availability=catalog.Availability(raw,map);
                         string imageKey=PictureKey(map);
                         var hit=cache.Get(imageKey);

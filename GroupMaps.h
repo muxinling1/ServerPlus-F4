@@ -4,6 +4,7 @@
 namespace ServerPlus { namespace GroupLevel {
 struct Details {
     GroupPage page;
+    wchar_t author[80];
     wchar_t campaign[128],title[256];
     int chapter;
 };
@@ -56,33 +57,51 @@ inline void readWebsite(KV* field,Page& probe){
         return;
     }
 }
-inline GroupPage downloadPage(KV* website,KV* builtin,KV* version){
+inline unsigned long long readId(KV* field){
+    if(!field)return 0;
+    if(field->type==2)return field->number>0?field->number:0;
+    // KeyValues stores TYPE_UINT64 in the byte buffer used by string values.
+    if(field->type==7 && field->text){
+        unsigned long long id=0;
+        memcpy(&id,field->text,sizeof(id));
+        return id;
+    }
+    wchar_t text[24]{};
+    copyText(text,field);
+    return number(text);
+}
+inline GroupPage downloadPage(KV* website,KV* builtin,KV* version,KV* workshop){
     GroupPage result{};
     wchar_t flag[4]{};
     copyText(flag,builtin);
     if(!builtin || (builtin->type==2?builtin->number!=0:wcscmp(flag,L"0")!=0))return result;
+    copyText(result.version,version);
+    if(version && version->type==2)swprintf_s(result.version,L"%d",version->number);
     Page page{};
     readWebsite(website,page);
-    if(!page.pageId)return result;
+    auto id=readId(workshop);
+    if(!page.pageId && id && (page.website==Website::Missing || page.website==Website::Empty))
+        page={Website::Workshop,id};
+    if(!page.pageId || (id && page.website==Website::Workshop && page.pageId!=id))return result;
     const auto format=page.website==Website::Workshop?
         L"https://steamcommunity.com/sharedfiles/filedetails/?id=%llu":L"https://www.gamemaps.com/details/%llu";
     swprintf_s(result.url,format,page.pageId);
-    copyText(result.version,version);
-    if(version && version->type==2)swprintf_s(result.version,L"%d",version->number);
     return result;
 }
 struct Fields {
-    int campaign,mission,title,chapter,website,builtin,version;
+    int campaign,mission,title,chapter,website,builtin,version,workshop,author;
     explicit Fields(Symbols* keys):
         campaign(keys->symbol("campaign",false)),mission(keys->symbol("MissionInfo",false)),
         title(keys->symbol("DisplayTitle",false)),chapter(keys->symbol("chapter",false)),
-        website(keys->symbol("Website",false)),builtin(keys->symbol("builtin",false)),version(keys->symbol("Version",false)){}
+        website(keys->symbol("Website",false)),builtin(keys->symbol("builtin",false)),version(keys->symbol("Version",false)),
+        workshop(keys->symbol("workshopid",false)),author(keys->symbol("Author",false)){}
     Details read(KV* game) const {
         Details result{};
         copyText(result.campaign,find(game,campaign));
         auto info=find(game,mission);
         copyText(result.title,find(info,title));
-        result.page=downloadPage(find(info,website),find(info,builtin),find(info,version));
+        result.page=downloadPage(find(info,website),find(info,builtin),find(info,version),find(info,workshop));
+        copyText(result.author,find(info,author));
         auto part=find(game,chapter);
         if(part && part->type==2)result.chapter=part->number;
         if(auto text=value(part)){
@@ -105,6 +124,7 @@ template<class Match> inline void record(Match& entry,const Details& next,int pr
     }else if(memcmp(&entry.native.page,&next.page,sizeof(GroupPage))){
         entry.native.page={};
     }
+    if(wcscmp(entry.native.author,next.author))entry.native.author[0]=0;
 }
 struct MapMatch {
     Details native;
@@ -141,6 +161,7 @@ template<class Match> inline GroupHint hintFor(const Row& row,const Match& match
     wcscpy_s(hint.campaign,match.native.campaign);
     hint.chapter=match.native.chapter;
     hint.page=match.native.page;
+    if(usable(match.native.author))wcscpy_s(hint.author,match.native.author);
     return hint;
 }
 template<class Match> inline bool applyHints(Sheet& sheet,PendingMode* rows,int n,const Match* matches,GroupHint* hints){

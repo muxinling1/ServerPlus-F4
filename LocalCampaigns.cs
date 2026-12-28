@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 internal sealed partial class MapCatalog {
@@ -109,47 +110,107 @@ internal sealed partial class MapCatalog {
         bool validTotal=Int32.TryParse(progress.Groups[2].Value,out total);
         return validNumber && validTotal && number>=1 && number<=total && total<=999;
     }
-    public MapInfo LookupGroup(string raw,string campaign,string title,int chapter,string website="",string version=""){
+    // The two reviewed releases remain usable offline. A group URL never updates
+    // the shared map database. Every match is checked against the selected row.
+    static readonly CatalogEntry[] reviewedReleases={
+        new CatalogEntry{Campaign="Dniepr",Title="第聂伯河",English="Dniepr",Version="2.0.1",
+            Url="https://www.gamemaps.com/details/2700",PageVerified=true,
+            Codes=new[]{"mall_of_ukraine","waters_of_the_dniepr","warm_welcoming","the_end"}},
+        new CatalogEntry{Campaign="jugu6test",Title="巨谷：隐秘设施",English="Grand Valley: The Hidden Facility",
+            Url="https://steamcommunity.com/sharedfiles/filedetails/?id=3864388307",PageVerified=true,
+            Codes=new[]{"jugu_m1_1","jugu_m1_2","jugu_m2_1","jugu_m2_2","jugu_m2_3","jugu_finale"},
+            Parts=new[]{"https://steamcommunity.com/sharedfiles/filedetails/?id=3864388307",
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=3864369748",
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=3864395881"}}
+    };
+    internal volatile Dictionary<string,CatalogEntry> groupPages=new Dictionary<string,CatalogEntry>();
+    static string GroupName(string name){
+        return Regex.Replace(Alias(name??""),@"(?i)(?:v(?:er(?:sion)?)?)?\d+\.\d+(?:\.\d+)*|[^\p{L}\p{N}]","").ToLowerInvariant();
+    }
+    static bool SameGroupName(string value,CatalogEntry page){
+        string actual=GroupName(value),cn=GroupName(page.Title),en=GroupName(page.English);
+        if(actual=="")return false;
+        if(actual==cn || actual==en || actual==cn+en || actual==en+cn)return true;
+        return page.Title.Split('|').Any(x=>GroupName(x)==actual);
+    }
+    static MapInfo PendingPage(MapInfo map,string reason){
+        if(map.Url!="" || map.Source=="游戏自带")return map;
+        var copy=map.Copy();
+        copy.Source=reason;
+        return copy;
+    }
+    public MapInfo LookupGroup(string raw,string campaign,string title,int chapter,string website="",string version="",string author=""){
         var map=LookupGroupMap(raw,campaign,title,chapter);
-        if(String.IsNullOrEmpty(website) || website!=SafeUrl(website) ||
-           (map.Url!="" && map.Url!=website) || map.ConflictingVersion ||
-           map.ConflictingGroupChapter || map.Source=="游戏自带" || map.Source.Contains("重名"))return map;
-        var code=MapCode(raw);
-        if(ambiguous.Contains(code) || !UsableGroupField(title??"") || !UsableGroupField(campaign??""))return map;
-        // Only the reviewed page, campaign and ordered chapter may authorize a download.
-        string[] codes;
-        string name,english,source;
-        string[] parts=null;
-        if(website=="https://www.gamemaps.com/details/2700" &&
-           campaign.Equals("Dniepr",StringComparison.OrdinalIgnoreCase) &&
-           (title=="第聂伯河 Dniepr" || title.Equals("Dniepr",StringComparison.OrdinalIgnoreCase))){
-            codes=new[]{"mall_of_ukraine","waters_of_the_dniepr","warm_welcoming","the_end"};
-            name="第聂伯河";english="Dniepr";source="组服 · GameMaps 2.0.1";
-            if(!SameVersion(version??"","2.0.1"))return map;
-        }else if(website=="https://steamcommunity.com/sharedfiles/filedetails/?id=3864388307" &&
-                 campaign.Equals("jugu6test",StringComparison.OrdinalIgnoreCase) && title=="巨谷：隐秘设施"){
-            codes=new[]{"jugu_m1_1","jugu_m1_2","jugu_m2_1","jugu_m2_2","jugu_m2_3","jugu_finale"};
-            name=title;english="Grand Valley: The Hidden Facility";source="组服 · 工坊三分包";
+        if(map.Source=="游戏自带")return map;
+        if(UsableGroupField(author??"") && map.Author==""){
+            map=map.Copy();
+            map.Author=author;
+        }
+        string code=MapCode(raw);
+        if(String.IsNullOrEmpty(website)){
+            // A reviewed campaign can fill a truncated label even without a
+            // server URL, provided the title prefix and chapter agree.
+            if(!UsableGroupField(campaign??"") || !UsableGroupField(title??""))return map;
+            var known=reviewedReleases.FirstOrDefault(x=>x.Campaign.Equals(campaign,StringComparison.OrdinalIgnoreCase));
+            if(known==null || !SameGroupName(title,known))return map;
+            website=known.Url;
+        }
+        if(website!=SafeUrl(website))return map;
+        if(map.ConflictingVersion || map.ConflictingGroupChapter || map.Source.Contains("重名") || ambiguous.Contains(code))
+            return PendingPage(map,"版本或章节冲突");
+        if(!UsableGroupField(title??"") || !UsableGroupField(campaign??""))return PendingPage(map,"缺少战役信息");
+        CatalogEntry page=reviewedReleases.FirstOrDefault(x=>x.Url==website);
+        CatalogEntry details;
+        groupPages.TryGetValue(website,out details);
+        if(page==null)page=details;
+        if(page==null)return PendingPage(map,"链接待核对");
+        if(!page.PageVerified)return PendingPage(map,page.Reason);
+        if(page.Campaign!="" && !page.Campaign.Equals(campaign,StringComparison.OrdinalIgnoreCase))
+            return PendingPage(map,"战役标识不符");
+        if(!SameGroupName(title,page) && (page.Campaign=="" || !SameGroupName(title,details??page)))
+            return PendingPage(map,"战役名称不符");
+        if(chapter<1 || chapter>page.Codes.Length)return PendingPage(map,"章节待确认");
+        if(!SameVersion(version??"",page.Version) || !SameVersion(title,page.Title) ||
+           !SameVersion(title,page.Version) || !SameVersion(version??"",page.Title))
+            return PendingPage(map,"版本冲突");
+        string expected=page.Codes[chapter-1];
+        if(ambiguous.Contains(expected) || (map.MapCode!="" && !map.MapCode.Equals(expected,StringComparison.OrdinalIgnoreCase)))
+            return PendingPage(map,"地图代码冲突");
+        var progress=Regex.Match(Alias(code),@"\[(\d+)/(\d+)\]$");
+        bool codeMatch=code.Equals(expected,StringComparison.OrdinalIgnoreCase);
+        if(!codeMatch && progress.Success){
+            int number,total;
+            codeMatch=ValidGroupProgress(progress,out number,out total) && number==chapter &&
+                total==page.Codes.Length && SameGroupName(code.Substring(0,code.IndexOf('[')),page);
+        }
+        if(!codeMatch && !progress.Success && page.Campaign!="" && (code.Contains("\uFFFD") || Encoding.UTF8.GetByteCount(code)>=31)){
+            var prefix=GroupName(code.Split('[','\uFFFD')[0]);
+            codeMatch=prefix.Length>=4 && (GroupName(title).StartsWith(prefix,StringComparison.Ordinal) ||
+                (GroupName(page.Title)+GroupName(page.English)).StartsWith(prefix,StringComparison.Ordinal));
+        }
+        if(!codeMatch)return PendingPage(map,"章节代码待核对");
+        if(page.Parts!=null){
             MapInfo release;
-            if(!online.TryGetValue(code,out release))return map;
-            parts=release.Parts;
-            if(parts==null || parts.Length!=3 || parts[0]!=website ||
-               !parts[1].EndsWith("=3864369748",StringComparison.Ordinal) ||
-               !parts[2].EndsWith("=3864395881",StringComparison.Ordinal) ||
-               !SameVersion(version??"",release.Title))return map;
-        }else return map;
-        if(chapter<1 || chapter>codes.Length || !code.Equals(codes[chapter-1],StringComparison.OrdinalIgnoreCase) ||
-           (map.MapCode!="" && !map.MapCode.Equals(code,StringComparison.OrdinalIgnoreCase)))return map;
+            var actual=details!=null && details.PageVerified?details.Parts:
+                online.TryGetValue(expected,out release)?release.Parts:null;
+            if(actual==null || !actual.SequenceEqual(page.Parts) || (details!=null && !details.PageVerified) ||
+               (details!=null && !details.Codes.SequenceEqual(page.Codes,StringComparer.OrdinalIgnoreCase)))
+                return PendingPage(map,"分包待确认");
+        }
+        if(map.Url!="" && map.Url!=website)return map;
         var resolved=map.Copy();
-        resolved.MapCode=code;
-        resolved.Title=name+" ["+chapter+"/"+codes.Length+"]";
-        resolved.EnglishName=english;
-        resolved.Source=source;
+        resolved.MapCode=expected;
+        resolved.Title=page.Title+" ["+chapter+"/"+page.Codes.Length+"]";
+        resolved.EnglishName=page.English;
+        resolved.Source=page.Collection?"组服 · 工坊合集":page.Parts!=null?"组服 · "+page.Parts.Length+" 分包":
+            page.Id==0?"组服 · GameMaps":"组服 · 创意工坊";
+        string releaseVersion=page.Version!=""?page.Version:Regex.Match(page.Title,@"\d+(?:\.\d+)+").Value;
+        if(releaseVersion!="")resolved.Source+=" "+releaseVersion;
         resolved.Url=website;
-        resolved.Parts=parts;
+        resolved.Parts=page.Parts;
         return resolved;
     }
-    MapInfo LookupGroupMap(string raw,string campaign,string title,int chapter){
+    internal MapInfo LookupGroupMap(string raw,string campaign,string title,int chapter){
         string input=MapCode(raw);
         campaign=(campaign??"").Trim();
         title=(title??"").Trim();

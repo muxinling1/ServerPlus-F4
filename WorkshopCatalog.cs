@@ -21,6 +21,8 @@ internal sealed class CatalogEntry {
     public ulong Id;
     public bool PageVerified,NeedsCodes,Priority;
     internal string[] Parts;
+    internal string Version="",Reason="";
+    internal bool Collection;
 }
 
 internal sealed partial class MapCatalog {
@@ -140,23 +142,25 @@ internal sealed partial class MapCatalog {
         }
         return true;
     }
-    // Three mutually linked packages may each publish the entire chapter list.
+    // Linked packages may each publish the entire chapter list.
     // Only collapse them when the title, order and all three dependency sets agree.
-    static string[] ThreeParts(WorkshopItem first,Dictionary<ulong,WorkshopItem> items,string[] codes){
-        var name=Regex.Match(Plain(first.Title),@"(?i)^(.+?)\s*Part\s*1/3$");
-        if(!name.Success || first.Children.Length!=2 || !Complete(first,items))return null;
-        var ids=new[]{first.Id,first.Children[0],first.Children[1]};
-        if(ids.Distinct().Count()!=3)return null;
-        var urls=new string[3];
+    static string[] NumberedParts(WorkshopItem first,Dictionary<ulong,WorkshopItem> items,string[] codes){
+        var name=Regex.Match(Plain(first.Title),@"(?i)^(.+?)\s*(?:Part\s*|\[)1/(\d{1,2})\]?$");
+        if(!name.Success || !Complete(first,items))return null;
+        int total=Int32.Parse(name.Groups[2].Value);
+        if(total<2 || total>32 || first.Children.Length!=total-1)return null;
+        var ids=new[]{first.Id}.Concat(first.Children).ToArray();
+        if(ids.Distinct().Count()!=total)return null;
+        var urls=new string[total];
         foreach(var id in ids){
             var item=items[id];
-            var part=Regex.Match(Plain(item.Title),@"(?i)^(.+?)\s*Part\s*([1-3])/3$");
-            if(!part.Success || !String.Equals(name.Groups[1].Value,part.Groups[1].Value,StringComparison.OrdinalIgnoreCase) ||
-               item.Type!=0 || !item.Tags.Split(',').Contains("Campaigns") || item.Children.Length!=2 ||
+            var part=Regex.Match(Plain(item.Title),@"(?i)^(.+?)\s*(?:Part\s*|\[)(\d{1,2})/(\d{1,2})\]?$");
+            if(!part.Success || part.Groups[3].Value!=name.Groups[2].Value || !String.Equals(name.Groups[1].Value,part.Groups[1].Value,StringComparison.OrdinalIgnoreCase) ||
+               item.Type!=0 || !item.Tags.Split(',').Contains("Campaigns") || item.Children.Length!=total-1 ||
                !item.Children.OrderBy(x=>x).SequenceEqual(ids.Where(x=>x!=id).OrderBy(x=>x)) ||
                !CodesFromDescription(item.Body).SequenceEqual(codes,StringComparer.OrdinalIgnoreCase))return null;
             int index=Int32.Parse(part.Groups[2].Value)-1;
-            if(urls[index]!=null)return null;
+            if(index<0 || index>=total || urls[index]!=null)return null;
             urls[index]="https://steamcommunity.com/sharedfiles/filedetails/?id="+id;
         }
         return urls;
@@ -165,6 +169,74 @@ internal sealed partial class MapCatalog {
         var a=Regex.Match(left,@"\d+(?:\.\d+)+");
         var b=Regex.Match(right,@"\d+(?:\.\d+)+");
         return !a.Success || !b.Success || a.Value==b.Value;
+    }
+    internal static CatalogEntry GroupRelease(string url,List<CatalogEntry> directory,
+                                              Dictionary<ulong,WorkshopItem> items,string html){
+        var matches=directory.Where(d=>d.Url==url && GoodCodes(d.Codes)).ToArray();
+        var pending=new CatalogEntry{Url=url,Reason="缺少地图资料"};
+        if(matches.Length>1){pending.Reason="多个版本待确认";return pending;}
+        var known=matches.FirstOrDefault();
+        if(url.StartsWith("https://www.gamemaps.com/",StringComparison.Ordinal)){
+            if(known==null)return pending;
+            if(!known.PageVerified && (html==null || !VerifyWebsite(known,html))){
+                pending.Reason="网页缺少章节证据";return pending;
+            }
+            return new CatalogEntry{Url=url,Title=known.Title,English=known.English,Campaign=known.Campaign,
+                Codes=known.Codes,PageVerified=true};
+        }
+        ulong id;
+        WorkshopItem item;
+        if(!UInt64.TryParse(url.Substring(url.IndexOf('=')+1),out id) || !items.TryGetValue(id,out item)){
+            pending.Reason="工坊资料待查询";return pending;
+        }
+        var name=Plain(item.Title);
+        var codes=CodesFromDescription(item.Body);
+        if(known!=null && (!SameVersion(name,known.Title) || !SameVersion(name,known.English) ||
+           (codes.Length>0 && !codes.SequenceEqual(known.Codes,StringComparer.OrdinalIgnoreCase)))){
+            pending.Reason="版本或章节冲突";return pending;
+        }
+        if(codes.Length==0 && known!=null && !known.NeedsCodes)codes=known.Codes;
+        if(item.Type==2){
+            if(item.Children.Length==0 || item.Children.Length>128 || item.Children.Distinct().Count()!=item.Children.Length ||
+               item.Children.Any(x=>!items.ContainsKey(x) || items[x].Type!=0 || items[x].Title=="" ||
+                   items[x].Children.Any(c=>!item.Children.Contains(c)) || !SameVersion(name,items[x].Title))){
+                pending.Reason="合集成员待确认";return pending;
+            }
+            var children=item.Children.Select(x=>items[x]).ToArray();
+            if(!children.Any(x=>x.Tags.Split(',').Contains("Campaigns"))){pending.Reason="合集缺战役";return pending;}
+            var lists=children.Select(x=>CodesFromDescription(x.Body)).Where(x=>x.Length!=0).ToArray();
+            if(codes.Length==0 && lists.Length>0)codes=lists[0];
+            if(lists.Any(x=>!x.SequenceEqual(codes,StringComparer.OrdinalIgnoreCase))){
+                pending.Reason="合集章节冲突";return pending;
+            }
+            foreach(var child in children){
+                var part=Regex.Match(child.Title,@"(?i)(?:part\s*|\[|\()(\d{1,2})/(\d{1,2})");
+                if(!part.Success)continue;
+                int total=Int32.Parse(part.Groups[2].Value);
+                if(total<2 || total>32 || Enumerable.Range(1,total).Any(n=>children.Count(x=>
+                    Regex.IsMatch(x.Title,@"(?i)(?:part\s*|\[|\()0?"+n+@"/0?"+total+@"(?!\d)"))!=1)){
+                    pending.Reason="合集分包不完整";return pending;
+                }
+            }
+        }else if(!Complete(item,items)){
+            pending.Reason="分包或依赖待确认";return pending;
+        }
+        if(!GoodCodes(codes)){pending.Reason="缺少章节代码";return pending;}
+        if(name=="" || name.Length>128){pending.Reason="作品名称待确认";return pending;}
+        var entry=new CatalogEntry{Url=url,Id=id,Title=known==null?name:known.Title,
+            English=known==null?"":known.English,Campaign=known==null?"":known.Campaign,
+            Codes=codes,Collection=item.Type==2,PageVerified=true,
+            Version=Regex.Match(name,@"\d+(?:\.\d+)+").Value};
+        if(!entry.Collection && Regex.IsMatch(name,@"(?i)(?:Part\s*|\[)1/\d{1,2}\]?$")){
+            entry.Parts=NumberedParts(item,items,codes);
+            if(entry.Parts==null){pending.Reason="分包信息不一致";return pending;}
+            if(known==null)entry.Title=Regex.Replace(name,@"(?i)\s*[-:]?\s*(?:Part\s*|\[)1/\d{1,2}\]?$","").TrimEnd(':',' ');
+        }
+        if(!entry.Collection && entry.Parts==null && item.Children.Length>0){
+            pending.Reason="依赖安装方式待确认";
+            return pending;
+        }
+        return entry;
     }
     static CatalogEntry FromWorkshop(WorkshopItem item,Dictionary<ulong,WorkshopItem> items){
         if(item.Type!=0 || !item.Tags.Split(',').Contains("Campaigns"))return null;
@@ -211,15 +283,15 @@ internal sealed partial class MapCatalog {
         var parts=new HashSet<ulong>();
         foreach(var book in releases.Where(b=>b.PageVerified && b.Id!=0)){
             var item=items[book.Id];
-            if(!Regex.IsMatch(Plain(item.Title),@"(?i)Part\s*1/3$"))continue;
+            if(!Regex.IsMatch(Plain(item.Title),@"(?i)(?:Part\s*|\[)1/\d{1,2}\]?$"))continue;
             // Preserve existing single-entry releases whose other packages are assets.
             if(!item.Children.Any(id=>items.ContainsKey(id) && CodesFromDescription(items[id].Body).Length>0))continue;
-            book.Parts=ThreeParts(item,items,book.Codes);
+            book.Parts=NumberedParts(item,items,book.Codes);
             book.PageVerified=book.Parts!=null;
             if(book.Parts!=null){
                 foreach(var id in item.Children)parts.Add(id);
-                book.Title=Regex.Replace(book.Title,@"(?i)\s*[-:]?\s*Part\s*1/3$","").TrimEnd(':',' ');
-                book.English=Regex.Replace(book.English,@"(?i)\s*[-:]?\s*Part\s*1/3$","").TrimEnd(':',' ');
+                book.Title=Regex.Replace(book.Title,@"(?i)\s*[-:]?\s*(?:Part\s*|\[)1/\d{1,2}\]?$","").TrimEnd(':',' ');
+                book.English=Regex.Replace(book.English,@"(?i)\s*[-:]?\s*(?:Part\s*|\[)1/\d{1,2}\]?$","").TrimEnd(':',' ');
             }
         }
         // Treat a verified single-package edition and its linked split edition
@@ -244,7 +316,7 @@ internal sealed partial class MapCatalog {
                 string code=book.Codes[i],progress="["+(i+1)+"/"+book.Codes.Length+"]";
                 var info=new MapInfo{MapCode=code,Title=book.Title+(book.Codes.Length==1?"":" "+progress),EnglishName=book.English,
                     Parts=book.Parts,Url=book.PageVerified && book.Parts==null?book.Url:"",Source=book.Parts!=null?
-                        "创意工坊 · 三分包":book.PageVerified?
+                        "创意工坊 · "+book.Parts.Length+" 分包":book.PageVerified?
                         (book.Id!=0?"创意工坊 · 已核对":"GameMaps · 已核对"):"地图目录 · 版本待确认"};
                 var keys=new List<string>{code};
                 if(book.Campaign.Equals("atc2longdeadroad",StringComparison.OrdinalIgnoreCase) && book.Codes.Length==5 &&

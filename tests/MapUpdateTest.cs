@@ -215,11 +215,11 @@ internal static partial class Probe {
         AssertMap(valley().Parts.Length==3,"known first page retains all three packages");
         catalog.remote.Remove("jugu_m1_1");
         AssertMap(catalog.Lookup("jugu_m1_1").Url=="" &&
-            catalog.LookupGroup("jugu_m1_1","jugu6test",title,1).Url=="","no leaking into the global index");
+            catalog.LookupGroup("jugu_m1_1","jugu6test",title,1).Url==workshop+ids[0],"reviewed offline campaign only");
         AssertMap(catalog.LookupGroup("jugu_m1_1","other",title,1,workshop+ids[0]).Url=="" &&
             catalog.LookupGroup("jugu_m1_1","jugu6test",title,1,workshop+ids[1]).Url=="","wrong campaign or part");
         AssertMap(river("waters_of_the_dniepr",2,dniepr,"2.0.1").Url==dniepr &&
-            river("waters_of_the_dniepr",2,"","").Url=="" &&
+            river("waters_of_the_dniepr",2,"","").Url==dniepr &&
             river("waters_of_the_dniepr",1,dniepr,"").Url=="" &&
             river("the_end",2,dniepr,"").Url=="" &&
             river("waters_of_the_dniepr",2,dniepr,"2.1").Url=="" &&
@@ -241,13 +241,15 @@ internal static partial class Probe {
         items.Remove(99);rebuild();
         string name=@"Local\ServerPlus13.mapcheck."+Guid.NewGuid().ToString("N")+".";
         const int links=427800;
-        using(var mm=MemoryMappedFile.CreateNew(name+"preview",links+548))
+        const int batch=links+548;
+        using(var mm=MemoryMappedFile.CreateNew(name+"preview",batch+176+1024*996))
         using(var view=mm.CreateViewAccessor()){
             var worker=new PreviewWorker(catalog,name);
             var loop=typeof(PreviewWorker).GetMethod("Loop",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
             var thread=new Thread(()=>loop.Invoke(worker,null)){IsBackground=true};
             view.Write(1016,0x20080);
             view.Write(links,0x314b4e4c);
+            view.Write(batch,0x324b4e4c);
             Action<int,string,int> put=(offset,value,length)=>{
                 var bytes=Encoding.Unicode.GetBytes(value.PadRight(length,'\0'));
                 view.WriteArray(offset,bytes,0,bytes.Length);
@@ -263,13 +265,11 @@ internal static partial class Probe {
             thread.Start();
             try{
                 request(1,"jugu_m1_1","jugu6test",title,1,workshop+ids[0]);
-                AssertMap(Enumerable.Range(0,3).All(i=>{
-                    int offset=i==0?856:links+228+(i-1)*160;
-                    var buf=new byte[160];view.ReadArray(offset,buf,0,buf.Length);
-                    return Encoding.Unicode.GetString(buf).TrimEnd('\0')==workshop+ids[i];
-                }),"three preview URLs");
+                var buf=new byte[160];view.ReadArray(856,buf,0,buf.Length);
+                AssertMap(Encoding.Unicode.GetString(buf).TrimEnd('\0')==workshop+ids[0] &&
+                    view.ReadInt32(batch+172)==1 && view.ReadInt16(links+228)==0,"only first page in preview");
                 request(2,"waters_of_the_dniepr","Dniepr","第聂伯河 Dniepr",2,dniepr);
-                AssertMap(view.ReadInt16(links+228)==0 && view.ReadInt16(links+388)==0 &&
+                AssertMap(view.ReadInt32(batch+172)==0 &&
                     view.ReadInt16(856)=='h',"selection clears remaining packages");
                 view.Write(links,0);
                 request(3,"waters_of_the_dniepr","Dniepr","第聂伯河 Dniepr",2,dniepr);
@@ -277,6 +277,83 @@ internal static partial class Probe {
             }finally{Stopping=true;thread.Join(2000);Stopping=false;}
         }
         Console.WriteLine("PASS: group page, chapter and version, three packages, missing dependencies, IPC and legacy layout");
+    }
+    static void CheckGroupReview(string folder){
+        const string workshop="https://steamcommunity.com/sharedfiles/filedetails/?id=";
+        const string site="https://www.gamemaps.com/details/1234";
+        const string codes="map new_m1\nmap new_m2";
+        var items=new Dictionary<ulong,WorkshopItem>{
+            {12,TestItem(12,"New Road v2.0",codes)},
+            {13,TestItem(13,"New Road v2.0 Part 1/2",codes,14)},
+            {14,TestItem(14,"New Road v2.0 Part 2/2",codes,13)},
+            {15,TestItem(15,"New Road v2.0",codes,13,14)},
+            {16,TestItem(16,"New Road v2.0",codes,17)}
+        };
+        items[15].Type=2;
+        var queries=new List<ulong>();
+        var state=new MapUpdate.State();
+        state.Directory.Add(new CatalogEntry{Title="New Road",English="",Campaign="road",Url=site,
+            Codes=new[]{"new_m1","new_m2"}});
+        File.WriteAllText(Path.Combine(folder,"map-index-v1.json"),new JavaScriptSerializer().Serialize(state));
+        var updater=new MapUpdate(folder,(order,page,ids)=>{
+            var result=new WorkshopQuery.Batch();
+            foreach(var id in ids){
+                queries.Add(id);
+                if(items.ContainsKey(id))result.Items.Add(items[id]);
+                else result.Unavailable.Add(id);
+            }
+            return result;
+        },url=>Encoding.UTF8.GetBytes("<title>New Road</title> new_m1 new_m2"));
+        var catalog=new MapCatalog(Environment.CurrentDirectory);
+        var urls=new[]{workshop+12,workshop+12,workshop+13,workshop+15,workshop+16,site,site,
+            "https://steamcommunity.com.evil.invalid/sharedfiles/filedetails/?id=18"};
+        catalog.groupPages=updater.ReviewGroups(urls,DateTime.UtcNow);
+        AssertMap(queries.Count==6 && queries.Distinct().Count()==6 && catalog.groupPages.Count==5,"deduplicate pages and dependencies");
+        updater.ReviewGroups(urls,DateTime.UtcNow);
+        AssertMap(queries.Count==6,"repeat refresh keeps session evidence");
+        Func<string,int,string,string,MapInfo> resolve=(raw,chapter,url,version)=>
+            catalog.LookupGroup(raw,"road","New Road",chapter,url,version,"Map author");
+        var single=resolve("new_m2",2,workshop+12,"2.0");
+        AssertMap(single.Url==workshop+12 && single.Source.Contains("2.0") && single.Author=="Map author","single and metadata");
+        AssertMap(resolve("new_m1",2,workshop+12,"2.0").Url=="" &&
+            resolve("new_m2",2,workshop+12,"1.0").Url=="" && resolve("other_m2",2,workshop+12,"2.0").Url=="","bad chapter or version");
+        AssertMap(resolve("new_m1",1,workshop+13,"2.0").Parts.Length==2 &&
+            resolve("new_m1",1,workshop+15,"2.0").Source.Contains("合集") &&
+            resolve("new_m1",1,workshop+16,"2.0").Url=="","split, collection, missing child");
+        AssertMap(resolve("new_m2",2,site,"").Url==site &&
+            catalog.LookupGroup("new_m2","wrong","New Road",2,site).Url=="","website evidence and ID");
+        AssertMap(catalog.Lookup("new_m2").Url=="" && updater.Index["new_m2"].Url=="","session only");
+        const int batch=428348;
+        using(var mm=MemoryMappedFile.CreateNew(null,batch+176+1024*996))
+        using(var view=mm.CreateViewAccessor()){
+            var worker=new PreviewWorker(catalog,"");
+            const System.Reflection.BindingFlags f=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+            var type=typeof(PreviewWorker);
+            var tick=type.GetMethod("UpdateCatalog",f);
+            type.GetField("updater",f).SetValue(worker,updater);
+            worker.Visible=true;
+            items[18]=TestItem(18,"New Road",codes);
+            view.Write(batch,0x324b4e4c);
+            view.Write(batch+4,1);
+            view.Write(batch+8,2);
+            var url=Encoding.Unicode.GetBytes(workshop+18+"\0");
+            for(int i=0;i<2;i++)view.WriteArray(batch+176+i*996+516,url,0,url.Length);
+            tick.Invoke(worker,new object[]{view});
+            AssertMap(!queries.Contains(18),"partial batch ignored");
+            view.Write(batch+4,2);
+            for(int n=0;n<100 && !catalog.groupPages.ContainsKey(workshop+18);n++){
+                tick.Invoke(worker,new object[]{view});
+                Thread.Sleep(10);
+            }
+            AssertMap(queries.Count(x=>x==18)==1 && resolve("new_m1",1,workshop+18,"").Url==workshop+18,
+                "batch verified before selection");
+            view.Write(batch+4,4);
+            tick.Invoke(worker,new object[]{view});
+            AssertMap(queries.Count(x=>x==18)==1,"same list does not requery");
+        }
+        AssertMap(catalog.LookupGroup("巨谷：隐秘设施（Grand V","jugu6test","巨谷：隐秘设施",4).Url=="",
+            "truncated label alone cannot supply missing packages");
+        Console.WriteLine("PASS: group priority, deduplication, metadata, package validation, collections and site evidence");
     }
     static void CheckPreview(string folder){
         string name=@"Local\ServerPlus13.mapcheck."+Guid.NewGuid().ToString("N")+".";
@@ -329,6 +406,7 @@ internal static partial class Probe {
             CheckWebsiteRotation(Directory.CreateDirectory(Path.Combine(root,"sites")).FullName);
             CheckPreview(Directory.CreateDirectory(Path.Combine(root,"ipc")).FullName);
             CheckGroupDownloads();
+            CheckGroupReview(Directory.CreateDirectory(Path.Combine(root,"groups")).FullName);
             return 0;
         }catch(Exception ex){Console.WriteLine(ex);return 1;}
     }

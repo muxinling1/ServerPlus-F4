@@ -139,7 +139,7 @@ internal sealed partial class MapCatalog {
         return locale.TryGetValue(key,out value)?value:(key.StartsWith("#")?"":key);
     }
     static string ChapterName(string name){return Regex.Replace(name,@"^\d+\s*[:：]\s*","");}
-    static string SafeUrl(string url){
+    internal static string SafeUrl(string url){
         Match m=Regex.Match(url,@"^https?://steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/?\?id=([0-9]{1,20})$",RegexOptions.IgnoreCase);
         if(m.Success)return "https://steamcommunity.com/sharedfiles/filedetails/?id="+m.Groups[1].Value;
         m=Regex.Match(url,@"^https?://(?:www\.)?gamemaps\.com/details/([0-9]{1,12})/?$",RegexOptions.IgnoreCase);

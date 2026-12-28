@@ -9,7 +9,7 @@ namespace ServerPlus {
 constexpr int openId=598, backId=597, prevId=596, nextId=595, reloadId=594;
 constexpr int listId=593,autoId=592,joinId=591;
 constexpr int addonId=590,waitJoinId=589;
-constexpr int part2Id=587,part3Id=588;
+constexpr int copyId=587;
 constexpr int modeId=570,modeChoiceId=571,unknownChoice=8;
 constexpr int recentId=567,infoId=568,offlineId=569;
 constexpr int headWidth=228, gap=24, lastButtonX=28+3*(headWidth+gap);
@@ -251,6 +251,25 @@ struct Panel {
     }
     wchar_t caption[96]{},detail[256]{};
     wchar_t creator[112]{},origin[96]{},rawName[80]{};
+    unsigned copiedSerial=0;
+    DWORD copiedAt=0;
+    bool copied=false;
+    void publishCandidates(){
+        auto view=preview.mapped.load();
+        if(!view)return;
+        auto& batch=view->batch;
+        LONG stamp=(batch.revision&~1)+2;
+        InterlockedExchange(&batch.revision,stamp-1);
+        LONG count=0;
+        for(unsigned i=0;i<sheet.count && i<1024;i++){
+            if(!sheet.rows[i].live || !*groupMaps[i].page.url)continue;
+            auto& row=batch.rows[count++];
+            row.hint=groupMaps[i];
+            wcscpy_s(row.raw,sheet.rows[i].raw);
+        }
+        batch.count=count;
+        InterlockedExchange(&batch.revision,stamp);
+    }
     bool previewTick(){
         Endpoint target=selected>=0?key(sheet.rows[selected]):0;
         bool refresh=target!=detailTarget || detailVersion!=version;
@@ -325,6 +344,7 @@ struct Panel {
             if(version==revision.load())enriched=GroupLevel::supplementMaps(sheet,groupMaps);
 #endif
         }
+        if(fresh || enriched)publishCandidates();
         if(fresh || load || (enriched && (modeFilter || *query)) || (mapsChanged && *query)){
             rebuild();
             if(!liveSelection())joinTarget=0;
@@ -429,7 +449,7 @@ struct Panel {
             else if(action==joinId && canJoin())joinPressed=true;
             return true;
         }
-        if(action==addonId || action==part2Id || action==part3Id)return true;
+        if(action==addonId || action==copyId)return true;
         if(action==prevId || action==nextId){
             page=(page+(action==nextId?1:pages()-1))%pages();clearSelection();return true;
         }
@@ -565,12 +585,13 @@ struct Panel {
             if(!official)label(736,426+shift,268,valid && preview.availability==MapAvailability::Missing
                 ?L"本机未安装当前章节":valid?m.installed:L"等待本地检查");
             int linkY=hasEnglish && hasChapter?474:454;
-            if(valid && *preview.extra[0]){
-                btn(736,linkY,84,addonId,L"第 1 包");
-                btn(828,linkY,84,part2Id,L"第 2 包");
-                btn(920,linkY,84,part3Id,L"第 3 包");
-            }else if(valid && validLink(m.url))btn(736,linkY,268,addonId,wcsstr(m.url,L"gamemaps.com")?L"查看 GameMaps 附件":wcsstr(m.url,L"&l=english")?L"查看社区分包目录":L"查看创意工坊附件");
-            else if(valid && !official)label(736,462+shift,268,L"暂无可核对的链接");
+            if(valid && validLink(m.url)){
+                const wchar_t* action=preview.split?L"第一包链接":wcsstr(m.url,L"gamemaps.com")?L"查看 GameMaps":
+                    wcsstr(m.url,L"&l=english")?L"分包目录":wcsstr(m.source,L"合集")?L"查看合集":L"查看创意工坊";
+                btn(736,linkY,162,addonId,action);
+                bool feedback=copiedSerial==preview.serial && GetTickCount()-copiedAt<1800;
+                btn(906,linkY,98,copyId,feedback?(copied?L"已复制":L"复制失败"):L"复制链接");
+            }else if(valid && !official)label(736,462+shift,268,L"暂无可核对的链接");
         }
         btn(28,510,128,prevId,L"上一页");btn(166,510,128,nextId,L"下一页");
         if(selected>=0)swprintf_s(detail,L"第 %d / %d 页    %s",page+1,pages(),sheet.rows[selected].name);

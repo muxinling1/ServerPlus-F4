@@ -56,6 +56,24 @@ struct Input {
         if(!ticket && movement && !(GetAsyncKeyState(VK_LBUTTON)&0x8000))changed|=p.wheel(movement);
         return changed;
     }
+    static bool copyLink(const wchar_t* link){
+        if(!validLink(link))return false;
+        size_t bytes=(wcslen(link)+1)*sizeof(wchar_t);
+        HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE,bytes);
+        if(!memory)return false;
+        void* buffer=GlobalLock(memory);
+        if(buffer){
+            memcpy(buffer,link,bytes);
+            GlobalUnlock(memory);
+            if(OpenClipboard(g_gameHwnd)){
+                bool ok=EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,memory)!=nullptr;
+                CloseClipboard();
+                if(ok)return true;
+            }
+        }
+        GlobalFree(memory);
+        return false;
+    }
     bool action(Panel& p,int panel,int id,bool mouse){
         POINT pt{};GetCursorPos(&pt);
         if(!p.dispatch(panel,id,mouse,GetTickCount(),pt)){
@@ -63,10 +81,14 @@ struct Input {
             return false;
         }
         if(!p.active)close();
-        else if((id==addonId || id==part2Id || id==part3Id) && !p.serverInfo && p.hasDetails()){
+        else if(id==copyId && !p.serverInfo && p.hasDetails()){
+            p.copied=copyLink(preview.info.url);
+            p.copiedSerial=preview.serial;
+            p.copiedAt=GetTickCount();
+        }
+        else if(id==addonId && !p.serverInfo && p.hasDetails()){
             char url[256]{};
-            unsigned part=id==part2Id?1:id==part3Id?2:0;
-            if(preview.url(url,part))MainUiHubJob(MainUiServicesOpen(0,url));
+            if(preview.url(url))MainUiHubJob(MainUiServicesOpen(0,url));
         }
         else if(id==openId){enter();p.rightDown=(GetAsyncKeyState(VK_RBUTTON)&0x8000)!=0;}
         else if(id==searchId && !ticket)ticket=MainUiServicesText(p.query,"搜索名称、地图、模式或 IP 地址",63);

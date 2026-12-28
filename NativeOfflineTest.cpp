@@ -192,8 +192,7 @@ static void joinTest(){
         reply(MapAvailability::Unknown);allowed(false);
         reply(MapAvailability::Missing);allowed(false);
         wcscpy_s(v.info.url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=3864388307");
-        wcscpy_s(v.links.extra[0],L"https://steamcommunity.com/sharedfiles/filedetails/?id=3864369748");
-        wcscpy_s(v.links.extra[1],L"https://steamcommunity.com/sharedfiles/filedetails/?id=3864395881");
+        v.batch.split=1;
         wcscpy_s(v.info.chapter,L"第 1 章");
         wcscpy_s(v.englishName,L"Grand Valley: The Hidden Facility");
         j.previewTick();
@@ -202,16 +201,17 @@ static void joinTest(){
             auto u=[=](int n){return int(n*scale+.5f);};
             std::vector<RECT> buttons;
             std::set<int> ids;
-            j.draw(0,0,u,[&](int x,int y,int width,int id,const wchar_t*){
+            j.draw(0,0,u,[&](int x,int y,int width,int id,const wchar_t* label){
+                if(id==addonId)assert(!wcscmp(label,L"第一包链接"));
                 RECT current{x,y,x+width,y+u(34)},overlap{};
                 for(auto& other:buttons)assert(!IntersectRect(&overlap,&current,&other));
                 buttons.push_back(current);
                 assert(ids.insert(id).second);
             },[](int,int,const wchar_t*,int,COLORREF){},[](int,int,int,int){return true;});
-            assert(ids.count(addonId) && ids.count(part2Id) && ids.count(part3Id) && ids.count(joinId));
+            assert(ids.count(addonId) && ids.count(copyId) && ids.count(joinId));
         }
-        puts("PASS: three package buttons and join button at five sizes");
-        v.info={};v.englishName[0]=0;memset(v.links.extra,0,sizeof(v.links.extra));
+        puts("PASS: first package, copy and join buttons at five sizes");
+        v.info={};v.englishName[0]=0;v.batch.split=0;
         reply(MapAvailability::Installed);allowed(false);
         auto& players=j.sheet.rows[0].players;
         for(auto count:{L"8 / 8",L"9 / 8"}){
@@ -345,6 +345,9 @@ int main(int argc,char** argv){
         assert(panel.previewTick() && memory.request && memory.group.chapter==3);
         assert(!wcscmp(memory.links.page.url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=3864388307"));
         assert(!wcscmp(memory.links.page.version,L"1"));
+        panel.publishCandidates();
+        assert(memory.batch.count==1 && !(memory.batch.revision%2) &&
+               !wcscmp(memory.batch.rows[0].hint.page.url,memory.links.page.url));
         assert(!wcscmp(memory.raw,first.raw) && !wcscmp(memory.group.title,L"拜山2"));
         wcscpy_s(memory.info.title,L"拜山2");memory.response=memory.request;
         panel.previewTick();assert(panel.hasDetails());
@@ -355,7 +358,7 @@ int main(int argc,char** argv){
         a[12].text="https://gamemaps.com.evil.invalid/details/2700";
         assert(update() && !*hint.page.url);
         a[12].text="https://www.gamemaps.com/details/2700";a[16].text="1";
-        assert(!update() && !*hint.page.url);
+        assert(update() && !*hint.page.url && !*hint.page.version);
         a[16].text="0";assert(update() && *hint.page.url);
         panel.previewTick();
         b[4].text=a[4].text;
@@ -377,22 +380,15 @@ int main(int argc,char** argv){
         wcscpy_s(live.page.url,L"https://steamcommunity.com/sharedfiles/filedetails/?id=3864388307");
         preview.select(L"jugu_m1_1",true,live);
         wcscpy_s(memory.info.url,live.page.url);
-        wcscpy_s(memory.links.extra[0],L"https://steamcommunity.com/sharedfiles/filedetails/?id=3864369748");
-        wcscpy_s(memory.links.extra[1],L"https://steamcommunity.com/sharedfiles/filedetails/?id=3864395881");
+        memory.batch.split=1;
         memory.response=memory.request;
         preview.select(L"jugu_m1_1",false,live);
         char url[256]{};
         assert(preview.url(url) && strstr(url,"=3864388307"));
-        assert(preview.url(url,1) && strstr(url,"=3864369748"));
-        assert(preview.url(url,2) && strstr(url,"=3864395881"));
-        assert(!preview.url(url,3));
+        assert(preview.split);
         preview.select(L"jugu_m1_1",true,live);
-        assert(!preview.url(url) && !preview.url(url,1) && !*memory.links.extra[0]);
-        wcscpy_s(memory.links.extra[0],L"https://steamcommunity.com/sharedfiles/filedetails/?id=3864369748");
-        memory.response=memory.request;
-        preview.select(L"jugu_m1_1",false,live);
-        assert(!preview.url(url) && !preview.url(url,1));
-        puts("PASS: group link normalization, builtin rejection, changed selection, three URLs and partial reply");
+        assert(!preview.url(url) && !preview.split && !memory.batch.split);
+        puts("PASS: group link normalization, builtin rejection, candidate batch and first URL reset");
         preview.mapped.store(nullptr);
         puts("PASS: live map hints, search, preview invalidation, conflicts, truncation and empty maps");
         return 0;

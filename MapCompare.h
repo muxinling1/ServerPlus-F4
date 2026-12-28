@@ -11,19 +11,6 @@ struct Probe : Page {
     bool mission,hasWorkshop,version,author,hasBuiltin;
     int builtin;
 };
-inline unsigned long long readId(KV* field){
-    if(!field)return 0;
-    if(field->type==2)return field->number>0?field->number:0;
-    // KeyValues stores TYPE_UINT64 in the byte buffer used by string values.
-    if(field->type==7 && field->text){
-        unsigned long long id=0;
-        memcpy(&id,field->text,sizeof(id));
-        return id;
-    }
-    wchar_t text[24]{};
-    copyText(text,field);
-    return number(text);
-}
 struct ProbeFields {
     int website,workshop,version,author,builtin;
     explicit ProbeFields(Symbols* keys):
