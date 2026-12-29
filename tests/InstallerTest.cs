@@ -56,7 +56,7 @@ internal static class InstallerTest
         };
 
         Installer.Apply("INSTALL", game, release, folder);
-        string receipt = Path.Combine(runtime, "backup", "original-v026.sha256");
+        string receipt = Path.Combine(runtime, "backup", "original-v027.sha256");
         string originalReceipt = File.ReadAllText(receipt);
         Check(originalReceipt == originalCore + Environment.NewLine + originalQuery, "initial rollback pair");
         File.Move(query, Path.Combine(folder, "missing-assistant-fixture.exe"));

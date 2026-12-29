@@ -138,7 +138,7 @@ internal static class Installer
         string runtime = Path.Combine(root, "ServerPlusF4");
         string query = Path.Combine(runtime, QueryName);
         string backups = Path.Combine(runtime, "backup");
-        string receipt = Path.Combine(backups, "original-v026.sha256");
+        string receipt = Path.Combine(backups, "original-v027.sha256");
         string current = Hash(core);
         string currentQuery = File.Exists(query) ? Hash(query) : "-";
 

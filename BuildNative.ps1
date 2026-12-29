@@ -85,6 +85,7 @@ try{
             Invoke-NativeStep $testExe @('--fixture') 'offline-list.log'
             Invoke-NativeStep $testExe @('--map-update') 'offline-map-update.log'
             Invoke-NativeStep $testExe @('--group-maps') 'offline-group-maps.log'
+            Invoke-NativeStep $testExe @('--join') 'offline-join.log'
         }finally{Pop-Location}
         & "$PSScriptRoot\Build.ps1" -OfflineOutput $out
         return
