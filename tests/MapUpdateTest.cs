@@ -19,6 +19,9 @@ internal static partial class Probe {
         var index=new Dictionary<ulong,WorkshopItem>();
         var directory=new List<CatalogEntry>();
         var raw=TestItem(1,"Example v2.0","[h2]Map names[/h2] [list] [*]aa_m1 [*]aa_m2 [/list]");
+        var console=TestItem(77,"Console names","Map name in the console:\r\ncc_01\r\ncc_02\r\n");
+        AssertMap(MapCatalog.BuildOnline(directory,new Dictionary<ulong,WorkshopItem>{{77,console}})
+            .ContainsKey("cc_02"),"explicit console map names");
         index.Add(1,raw);
         var first=MapCatalog.BuildOnline(directory,index);
         AssertMap(first["aa_m1"].Url.EndsWith("=1") && first["aa_m2"].Title.EndsWith("[2/2]"),"codes and chapter order");
@@ -193,6 +196,13 @@ internal static partial class Probe {
             catalog.Lookup(sky).MapCode=="sky_second","verified bilingual alias uses the local chapter order");
         AssertMap(catalog.Availability("天空之城 [2/4]",catalog.Lookup("天空之城 [2/4]"))==MapAvailability.Unknown,
             "an alias cannot override a different chapter count");
+        WriteMissionPack(Path.Combine(addons,"split.vpk"),mission.Replace("Departure","Other chapter art"),"trip_extra");
+        catalog=new MapCatalog(root);
+        check("旅程 [2/2]","TestTrip",2,MapAvailability.Installed,"trip_end");
+        check("旅程 [1/2]","TestTrip",1,MapAvailability.Missing,"trip_start");
+        WriteMissionPack(Path.Combine(addons,"mismatch.vpk"),mission.Replace(@"""Name""",@"""Version"" ""3"" ""Name"""));
+        catalog=new MapCatalog(root);
+        check("旅程 [2/2]","TestTrip",2,MapAvailability.Unknown,null);
         WriteMissionPack(Path.Combine(addons,"alternative.vpk"),
             mission.Replace("trip_start","alt_start").Replace("trip_end","alt_end"),"alt_end");
         catalog=new MapCatalog(root);
@@ -222,6 +232,28 @@ internal static partial class Probe {
         Func<string,int,string,string,MapInfo> river=(code,chapter,page,version)=>
             catalog.LookupGroup(code,"Dniepr","第聂伯河 Dniepr",chapter,page,version);
         rebuild();
+        var bilingual=title+"（Grand Valley: The Hidden Facility）";
+        var fever=catalog.LookupGroup("Fever Dream [1/2]","exemptfeverdream","Fever Dream",1);
+        AssertMap(fever.MapCode=="exempt_feverdream_level1" && fever.Url==workshop+2824575970 &&
+            fever.Source.Contains("地图库"),"reviewed page when group has no URL");
+        var nativeOnly=catalog.LookupGroup("","Glubtastic3","Glubtastic 3",5);
+        AssertMap(nativeOnly.MapCode=="Glubtastic3_4" && nativeOnly.Url.EndsWith("/24878") &&
+            nativeOnly.LocalGroupChapter,"native-only campaign without A2S code");
+        AssertMap(catalog.LookupGroup("","Other","Glubtastic 3",5).Url=="","native-only ID mismatch");
+        var river2=catalog.LookupGroup("l4d2_ravenholmwar_2","ravenholmwar2","We Don't Go To Ravenholm 2",2);
+        AssertMap(river2.Url.EndsWith("/2531") && river2.MapCode=="l4d2_ravenholmwar_2","reviewed alternate page");
+        AssertMap(catalog.LookupGroup("永恒之音 [Ash to Ashes]","dune","Vox Aeterna",3).MapCode=="dune_03","named chapter");
+        AssertMap(catalog.LookupGroup("永恒之音 [Ash to Ashes]","dune","Vox Aeterna",2).Url=="","wrong named chapter");
+        AssertMap(catalog.LookupGroup("星际穿越 [2/6]","Left4SGC","Left4SGC BETA 2.2",2).Parts.Length==2,"two reviewed parts");
+        AssertMap(catalog.LookupGroup("红色之城 [1/2]","RedCity","Red City",1,workshop+622802183).MapCode=="rc_streetsgameplay_final","two chapters");
+        var localized=catalog.LookupGroup(title+" [未名\uFFFD","jugu6test",bilingual,2);
+        AssertMap(localized.MapCode=="jugu_m1_2" && localized.Url==workshop+ids[0] &&
+            localized.Parts.Length==3 && localized.LocalGroupChapter,"partial chapter label with bilingual mission");
+        var clipped=catalog.LookupGroup(title+"（Grand V","jugu6test",bilingual,2);
+        AssertMap(clipped.MapCode=="jugu_m1_2" && clipped.Url==workshop+ids[0],"truncated campaign in a different row");
+        AssertMap(catalog.LookupGroup("巨谷:隐秘设施 [余烬之\uFFFD","jugu6test",bilingual,2).Url==workshop+ids[0],
+            "localized punctuation and a cut chapter name");
+        AssertMap(catalog.LookupGroup(title+" [1/6]","jugu6test",bilingual,2).Url=="","stale progress cannot select a release");
         AssertMap(valley().Parts.SequenceEqual(ids.Select(x=>workshop+x)) && valley().Url==workshop+ids[0],"three linked parts");
         catalog.remote["jugu_m1_1"]=new MapInfo{Title=title,Source="本地 VPK",MapCode="jugu_m1_1",Url=workshop+ids[0]};
         AssertMap(valley().Parts.Length==3,"known first page retains all three packages");
@@ -323,6 +355,25 @@ internal static partial class Probe {
         AssertMap(queries.Count==6 && queries.Distinct().Count()==6 && catalog.groupPages.Count==5,"deduplicate pages and dependencies");
         updater.ReviewGroups(urls,DateTime.UtcNow);
         AssertMap(queries.Count==6,"repeat refresh keeps session evidence");
+        var evidence=new CatalogEntry{Campaign="missionlong",Title="远方之外",English="Beyond the Exosphere",
+            Codes=new[]{"new_m1","new_m2"},NeedsCodes=true,Id=999,Url=workshop+999};
+        catalog.groupDirectory=MapCatalog.GroupDirectory(new[]{evidence});
+        const string cut="远方之外 Beyond the Exosphe";
+        const string full="远方之外 Beyond the Exosphere";
+        var tentative=catalog.LookupGroup(cut,"missionlong",full,2);
+        AssertMap(tentative.Url==workshop+999 && tentative.MapCode=="" &&
+            catalog.Availability(cut,tentative)==MapAvailability.Unknown,"a candidate alone cannot prove installed");
+        evidence.NeedsCodes=false;
+        var recovered=catalog.LookupGroup(cut,"missionlong",full,2);
+        AssertMap(recovered.MapCode=="new_m2" && recovered.Url==workshop+999,"restore code from truncated bilingual title");
+        AssertMap(catalog.LookupGroup("new_m1","missionlong",full,2).Url=="" &&
+            catalog.LookupGroup(cut,"different",full,2).Url=="" &&
+            catalog.LookupGroup(cut,"missionlong",full,3).Url=="","chapter, campaign and bounds");
+        var alternate=new CatalogEntry{Campaign="missionlong",Title=full,English="",Codes=evidence.Codes,
+            Id=998,Url=workshop+998};
+        catalog.groupDirectory=MapCatalog.GroupDirectory(new[]{evidence,alternate});
+        AssertMap(catalog.LookupGroup(cut,"missionlong",full,2).Url=="","conflicting campaign pages");
+        catalog.groupDirectory.Clear();
         Func<string,int,string,string,MapInfo> resolve=(raw,chapter,url,version)=>
             catalog.LookupGroup(raw,"road","New Road",chapter,url,version,"Map author");
         var single=resolve("new_m2",2,workshop+12,"2.0");

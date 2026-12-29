@@ -90,6 +90,13 @@ struct Result {
 inline bool matches(const char* expected,const char* address){
     return address && !strncmp(expected,address,32);
 }
+inline Endpoint parseEndpoint(const char* address){
+    unsigned a,b,c,d,p;char trailing;
+    if(!address || sscanf_s(address,"%3u.%3u.%3u.%3u:%5u%c",&a,&b,&c,&d,&p,&trailing,1u)!=5 ||
+       a>255||b>255||c>255||d>255||!p||p>65535)return 0;
+    unsigned ip=(a<<24)|(b<<16)|(c<<8)|d;
+    return ip?(Endpoint(ip)<<16)|p:0;
+}
 inline Result lookup(Manager* mgr,Symbols* keys,const Row& row){
     Result onlineResult,localResult,connectResult;
     if(!row.live || !row.ip || !row.port || (row.mode && row.mode!=1 && row.mode!=3))return {};

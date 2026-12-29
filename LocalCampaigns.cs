@@ -7,8 +7,13 @@ using System.Text.RegularExpressions;
 internal sealed partial class MapCatalog {
     const string CityOfSkyCampaign="CityOfSkyCC34", CityOfSkyTitle="City of Sky", CityOfSkyAlias="天空之城";
     sealed class LocalCampaign {
-        public string Title;
+        public string Title,Version,Author,Website;
         public string[] Codes;
+        public bool SameRelease(LocalCampaign other){
+            return other!=null && Title==other.Title && Version==other.Version &&
+                Author==other.Author && Website==other.Website &&
+                Codes.SequenceEqual(other.Codes,StringComparer.OrdinalIgnoreCase);
+        }
     }
     readonly Dictionary<string,LocalCampaign> localCampaigns=new Dictionary<string,LocalCampaign>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string,string> localCampaignByCode=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -54,8 +59,10 @@ internal sealed partial class MapCatalog {
         var mission=MissionFields(NextMissionField(header.NextMatch()));
         string campaign=MissionValue(mission,"Name");
         if(campaign=="" || campaign.StartsWith("#",StringComparison.Ordinal) || campaign.Contains("\uFFFD"))return;
-        // A repeated ID is ambiguous even when the two releases share some BSP names.
-        bool duplicate=localCampaigns.ContainsKey(campaign);
+        // Split VPKs can repeat the same mission, even with different artwork.
+        // A malformed or contradictory copy keeps the entire ID ambiguous.
+        LocalCampaign previousMission;
+        bool duplicate=localCampaigns.TryGetValue(campaign,out previousMission);
         localCampaigns[campaign]=null;
         var modes=MissionFields(MissionField(mission,"modes"));
         var coop=MissionFields(MissionField(modes,"coop"));
@@ -69,7 +76,9 @@ internal sealed partial class MapCatalog {
                field.Key!=number.ToString() || code=="" || code.Contains("\uFFFD") || !seen.Add(code))return;
             codes[number-1]=code;
         }
-        if(!duplicate)localCampaigns[campaign]=new LocalCampaign{Title=title,Codes=codes};
+        var current=new LocalCampaign{Title=title,Codes=codes,Version=MissionValue(mission,"Version"),
+            Author=MissionValue(mission,"Author"),Website=MissionValue(mission,"Website")};
+        if(!duplicate || current.SameRelease(previousMission))localCampaigns[campaign]=current;
         foreach(string code in codes){
             string previous;
             if(!localCampaignByCode.TryGetValue(code,out previous))localCampaignByCode[code]=campaign;
@@ -110,9 +119,27 @@ internal sealed partial class MapCatalog {
         bool validTotal=Int32.TryParse(progress.Groups[2].Value,out total);
         return validNumber && validTotal && number>=1 && number<=total && total<=999;
     }
-    // The two reviewed releases remain usable offline. A group URL never updates
+    // Reviewed releases remain usable offline. A group URL never updates
     // the shared map database. Every match is checked against the selected row.
     static readonly CatalogEntry[] reviewedReleases={
+        new CatalogEntry{Campaign="exemptfeverdream",Title="Fever Dream",English="",Id=2824575970,
+            Url="https://steamcommunity.com/sharedfiles/filedetails/?id=2824575970",PageVerified=true,
+            Codes=new[]{"exempt_feverdream_level1","exempt_feverdream_finale"}},
+        new CatalogEntry{Campaign="ravenholmwar2",Title="We Don't Go To Ravenholm 2",English="",Version="1.1",
+            Url="https://www.gamemaps.com/details/2531",PageVerified=true,
+            Codes=new[]{"l4d2_ravenholmwar_1","l4d2_ravenholmwar_2","l4d2_ravenholmwar_3","l4d2_ravenholmwar_4"}},
+        new CatalogEntry{Campaign="RedCity",Title="红色之城",English="Red City",Id=622802183,
+            Url="https://steamcommunity.com/sharedfiles/filedetails/?id=622802183",PageVerified=true,
+            Codes=new[]{"rc_streetsgameplay_final","rc_roofgameplay20"}},
+        new CatalogEntry{Campaign="dune",Title="永恒之音",English="Vox Aeterna",Version="1.7",
+            Url="https://www.gamemaps.com/details/32779",PageVerified=true,
+            Codes=new[]{"dune_01","dune_02","dune_03","dune_04","dune_05"},
+            Chapters=new[]{"Path of Exile","The Otherside","Ash to Ashes","Hall of Pain","Road to Paradise"}},
+        new CatalogEntry{Campaign="Left4SGC",Title="星际穿越",English="Left4SGC BETA 2.2",Version="2.2",PartsReviewed=true,
+            Url="https://steamcommunity.com/sharedfiles/filedetails/?id=1713617501",Id=1713617501,PageVerified=true,
+            Codes=new[]{"1-cheyenne","2-comandosgc","3-BaseGamma","4-DnalsiYeknom","5-dedalo","6-despegando"},
+            Parts=new[]{"https://steamcommunity.com/sharedfiles/filedetails/?id=1713617501",
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=1713621105"}},
         new CatalogEntry{Campaign="Dniepr",Title="第聂伯河",English="Dniepr",Version="2.0.1",
             Url="https://www.gamemaps.com/details/2700",PageVerified=true,
             Codes=new[]{"mall_of_ukraine","waters_of_the_dniepr","warm_welcoming","the_end"}},
@@ -123,6 +150,86 @@ internal sealed partial class MapCatalog {
                 "https://steamcommunity.com/sharedfiles/filedetails/?id=3864369748",
                 "https://steamcommunity.com/sharedfiles/filedetails/?id=3864395881"}}
     };
+    // The directory may know the mission and chapter order before Steam returns
+    // the item. Keep these candidates separate from checked download records.
+    internal volatile Dictionary<string,CatalogEntry> groupDirectory=
+        new Dictionary<string,CatalogEntry>(StringComparer.OrdinalIgnoreCase);
+    internal static Dictionary<string,CatalogEntry> GroupDirectory(IEnumerable<CatalogEntry> entries){
+        var byId=new Dictionary<string,CatalogEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach(var entry in entries){
+            if(!UsableGroupField(entry.Campaign??"") || !GoodCodes(entry.Codes) ||
+               String.IsNullOrEmpty(entry.Url) || entry.Url!=SafeUrl(entry.Url) ||
+               String.IsNullOrWhiteSpace(entry.Title) || entry.English==null)continue;
+            CatalogEntry existing;
+            if(byId.TryGetValue(entry.Campaign,out existing) &&
+               (existing==null || existing.Url!=entry.Url || !existing.Codes.SequenceEqual(entry.Codes,StringComparer.OrdinalIgnoreCase)))
+                byId[entry.Campaign]=null;
+            else byId[entry.Campaign]=entry;
+        }
+        return byId;
+    }
+    static bool VisibleChapter(string raw,string title,int chapter,CatalogEntry entry){
+        if(chapter<1 || chapter>entry.Codes.Length || !SameVersion(raw,title) || !SameVersion(title,entry.Title) ||
+           !SameVersion(title,entry.English))return false;
+        if(raw.Equals(entry.Codes[chapter-1],StringComparison.OrdinalIgnoreCase))return true;
+        var visible=Alias(raw);
+        var progress=Regex.Match(visible,@"\[(\d+)/(\d+)\]$");
+        if(progress.Success){
+            int part,total;
+            if(!ValidGroupProgress(progress,out part,out total) || part!=chapter || total!=entry.Codes.Length)return false;
+            return SameGroupName(visible.Substring(0,progress.Index),entry);
+        }
+        if(entry.Chapters!=null && visible.Equals(Alias(entry.Title+"["+entry.Chapters[chapter-1]+"]"),
+           StringComparison.OrdinalIgnoreCase))return true;
+        if(visible.Contains("[")){
+            int cut=visible.IndexOf('[');
+            if(!SameGroupName(visible.Substring(0,cut),entry) && !GroupName(title).Equals(GroupName(visible.Substring(0,cut))))return false;
+            var suffix=visible.Substring(cut+1).TrimEnd('\uFFFD');
+            if(suffix.Contains("]") || Encoding.UTF8.GetByteCount(raw)<29)return false;
+            if(Regex.IsMatch(suffix,@"^\d") && !(chapter+"/"+entry.Codes.Length).StartsWith(suffix,StringComparison.Ordinal))return false;
+            return true;
+        }
+        if(!raw.Contains("\uFFFD") && Encoding.UTF8.GetByteCount(raw)<29)return false;
+        var head=GroupName(raw.Split('[','【','\uFFFD')[0]);
+        return head.Length>=4 && (GroupName(title).StartsWith(head,StringComparison.Ordinal) ||
+            (GroupName(entry.Title)+GroupName(entry.English)).StartsWith(head,StringComparison.Ordinal));
+    }
+    MapInfo WithDirectoryChapter(MapInfo map,string code,string campaign,string title,int chapter,string website,string version){
+        CatalogEntry entry;
+        if(map.Source=="游戏自带" || map.ConflictingGroupChapter || map.ConflictingVersion || map.Source.Contains("重名") ||
+           !UsableGroupField(campaign??"") || !UsableGroupField(title??"") ||
+           !groupDirectory.TryGetValue(campaign,out entry) || entry==null || !SameGroupName(title,entry) ||
+           !VisibleChapter(code,title,chapter,entry) || !SameVersion(version??"",entry.Title) ||
+           !SameVersion(version??"",entry.English))return map;
+        string expected=entry.Codes[chapter-1];
+        if(ambiguous.Contains(expected) || (map.MapCode!="" && !map.MapCode.Equals(expected,StringComparison.OrdinalIgnoreCase)))return map;
+        MapInfo stronger;
+        if(online.TryGetValue(expected,out stronger) && stronger.Parts!=null)return map;
+        var result=map.Copy();
+        // One directory with no verified description can offer a reference
+        // page, but cannot establish the BSP for an installed/missing verdict.
+        ChapterRecord reviewed;
+        bool curated=library.TryGetValue(expected,out reviewed) && reviewed.Book.Url==entry.Url &&
+            reviewed.Book.Codes.SequenceEqual(entry.Codes,StringComparer.OrdinalIgnoreCase);
+        if(curated || !entry.NeedsCodes || code.Equals(expected,StringComparison.OrdinalIgnoreCase)){
+            result.MapCode=expected;
+            result.LocalGroupChapter=true;
+            var byCode=Lookup(expected);
+            if(byCode.Url!="" && !byCode.ConflictingVersion && !byCode.Source.Contains("重名") &&
+               byCode.MapCode.Equals(expected,StringComparison.OrdinalIgnoreCase) && map.Url==""){
+                result=byCode.Copy();
+                result.LocalGroupChapter=true;
+            }
+        }
+        if(result.Url=="" && String.IsNullOrEmpty(website) && entry.Id!=0 &&
+           entry.Url=="https://steamcommunity.com/sharedfiles/filedetails/?id="+entry.Id){
+            CatalogEntry checkedPage;
+            if(groupPages.TryGetValue(entry.Url,out checkedPage) && !checkedPage.PageVerified && !checkedPage.AllowNativePage)return result;
+            result.Url=entry.Url;
+            result.Source="地图目录 · 版本待确认";
+        }
+        return result;
+    }
     internal volatile Dictionary<string,CatalogEntry> groupPages=new Dictionary<string,CatalogEntry>();
     static string GroupName(string name){
         return Regex.Replace(Alias(name??""),@"(?i)(?:v(?:er(?:sion)?)?)?\d+\.\d+(?:\.\d+)*|[^\p{L}\p{N}]","").ToLowerInvariant();
@@ -131,7 +238,18 @@ internal sealed partial class MapCatalog {
         string actual=GroupName(value),cn=GroupName(page.Title),en=GroupName(page.English);
         if(actual=="")return false;
         if(actual==cn || actual==en || actual==cn+en || actual==en+cn)return true;
-        return page.Title.Split('|').Any(x=>GroupName(x)==actual);
+        var bilingual=Regex.Match(page.Title,@"^(.+?)[（(](.+?)[）)]$");
+        if(bilingual.Success && GroupName(bilingual.Groups[2].Value)==en &&
+           actual==GroupName(bilingual.Groups[1].Value))return true;
+        if(page.Title.Split('|').Any(x=>GroupName(x)==actual))return true;
+        var halves=Regex.Split(value??"",@"[（(]|(?<=[\u4e00-\u9fff])\s+(?=[a-zA-Z])");
+        if(halves.Length!=2 || en=="" || GroupName(halves[1])!=en)return false;
+        var names=page.Title.Split('|');
+        if(names.Any(x=>GroupName(x)==GroupName(halves[0])))return true;
+        ChapterRecord known;
+        if(page.Codes==null || page.Codes.Length==0 || !library.TryGetValue(page.Codes[0],out known) ||
+           known.Book.Url!=page.Url || !known.Book.Codes.SequenceEqual(page.Codes,StringComparer.OrdinalIgnoreCase))return false;
+        return known.Book.Names.Any(x=>GroupName(x)==GroupName(halves[0]));
     }
     static MapInfo PendingPage(MapInfo map,string reason,bool allowOriginal=false){
         if(map.Url!="" || map.Source=="游戏自带")return map;
@@ -158,14 +276,41 @@ internal sealed partial class MapCatalog {
         return result;
     }
     MapInfo ResolveGroup(string raw,string campaign,string title,int chapter,string website,string version,string author){
+        // Reconstruct the title only for a reviewed ID with a strongly matching
+        // visible prefix. A report's redaction marker must never become evidence.
+        if(String.IsNullOrEmpty(title) && UsableGroupField(campaign??"")){
+            var release=reviewedReleases.FirstOrDefault(x=>x.Campaign.Equals(campaign,StringComparison.OrdinalIgnoreCase));
+            if(release!=null && !String.IsNullOrEmpty(raw) && raw!="[redacted]" &&
+               VisibleChapter(MapCode(raw),release.Title,chapter,release))title=release.Title;
+        }
         var map=LookupGroupMap(raw,campaign,title,chapter);
+        if(map.LocalGroupChapter && String.IsNullOrEmpty(title)){
+            LocalCampaign local;
+            if(localCampaigns.TryGetValue(campaign,out local) && local!=null)title=local.Title;
+        }
+        if(!reviewedReleases.Any(x=>x.Campaign.Equals(campaign,StringComparison.OrdinalIgnoreCase)))
+            map=WithDirectoryChapter(map,MapCode(raw),campaign,title,chapter,website,version);
         if(map.Source=="游戏自带")return map;
+        if(String.IsNullOrEmpty(raw) && chapter>0 && UsableGroupField(campaign??"") && UsableGroupField(title??"") &&
+           GroupName(campaign)==GroupName(title) && !map.ConflictingGroupChapter && map.MapCode==""){
+            // A native-only server has no A2S map field. Only use a unique
+            // reviewed release whose full name also matches the mission ID.
+            var books=releases.Where(x=>x.MatchCodes && x.Names.Any(n=>GroupName(n)==GroupName(title))).ToArray();
+            if(books.Length==1 && chapter<=books[0].Codes.Length && SameVersion(version??"",title)){
+                var local=Lookup(books[0].Codes[chapter-1]);
+                if(local.Url==books[0].Url && !local.ConflictingVersion){
+                    map=local.Copy();
+                    map.LocalGroupChapter=true;
+                }
+            }
+        }
         if(UsableGroupField(author??"") && map.Author==""){
             map=map.Copy();
             map.Author=author;
         }
         string code=MapCode(raw);
-        if(String.IsNullOrEmpty(website)){
+        bool fromGroup=!String.IsNullOrEmpty(website);
+        if(!fromGroup){
             // A reviewed campaign can fill a truncated label even without a
             // server URL, provided the title prefix and chapter agree.
             if(!UsableGroupField(campaign??"") || !UsableGroupField(title??""))return map;
@@ -194,23 +339,13 @@ internal sealed partial class MapCatalog {
         string expected=page.Codes[chapter-1];
         if(ambiguous.Contains(expected) || (map.MapCode!="" && !map.MapCode.Equals(expected,StringComparison.OrdinalIgnoreCase)))
             return PendingPage(map,"地图代码冲突");
-        var progress=Regex.Match(Alias(code),@"\[(\d+)/(\d+)\]$");
-        bool codeMatch=code.Equals(expected,StringComparison.OrdinalIgnoreCase);
-        if(!codeMatch && progress.Success){
-            int number,total;
-            codeMatch=ValidGroupProgress(progress,out number,out total) && number==chapter &&
-                total==page.Codes.Length && SameGroupName(code.Substring(0,code.IndexOf('[')),page);
-        }
-        if(!codeMatch && !progress.Success && page.Campaign!="" && (code.Contains("\uFFFD") || Encoding.UTF8.GetByteCount(code)>=31)){
-            var prefix=GroupName(code.Split('[','\uFFFD')[0]);
-            codeMatch=prefix.Length>=4 && (GroupName(title).StartsWith(prefix,StringComparison.Ordinal) ||
-                (GroupName(page.Title)+GroupName(page.English)).StartsWith(prefix,StringComparison.Ordinal));
-        }
-        if(!codeMatch)return PendingPage(map,"章节代码待核对",code=="" || code.Contains("\uFFFD"));
+        if(!map.LocalGroupChapter && !VisibleChapter(code,title,chapter,page))
+            return PendingPage(map,"章节代码待核对",code=="" || code.Contains("\uFFFD"));
         if(page.Parts!=null){
             MapInfo release;
             var actual=details!=null && details.PageVerified?details.Parts:
                 online.TryGetValue(expected,out release)?release.Parts:null;
+            if(actual==null && details==null && page.PartsReviewed)actual=page.Parts;
             if(actual==null || !actual.SequenceEqual(page.Parts) || (details!=null && !details.PageVerified) ||
                (details!=null && !details.Codes.SequenceEqual(page.Codes,StringComparer.OrdinalIgnoreCase)))
                 return PendingPage(map,"分包待确认");
@@ -218,10 +353,12 @@ internal sealed partial class MapCatalog {
         if(map.Url!="" && map.Url!=website)return map;
         var resolved=map.Copy();
         resolved.MapCode=expected;
+        resolved.LocalGroupChapter=true;
         resolved.Title=page.Title+" ["+chapter+"/"+page.Codes.Length+"]";
         resolved.EnglishName=page.English;
-        resolved.Source=page.Collection?"组服 · 工坊合集":page.Parts!=null?"组服 · "+page.Parts.Length+" 分包":
-            page.Id==0?"组服 · GameMaps":"组服 · 创意工坊";
+        string source=fromGroup?"组服":"地图库";
+        resolved.Source=source+" · "+(page.Collection?"工坊合集":page.Parts!=null?page.Parts.Length+" 分包":
+            page.Id==0?"GameMaps":"创意工坊");
         string releaseVersion=page.Version!=""?page.Version:Regex.Match(page.Title,@"\d+(?:\.\d+)+").Value;
         if(releaseVersion!="")resolved.Source+=" "+releaseVersion;
         resolved.Url=website;
@@ -263,7 +400,9 @@ internal sealed partial class MapCatalog {
         if(local==null || chapter>local.Codes.Length || map.ConflictingVersion || map.Source.Contains("重名") ||
            !SameVersion(input,title) || !SameVersion(input,local.Title) || !SameVersion(title,local.Title))
             return UncertainGroupChapter(map);
-        if(input.Contains("\uFFFD") && !HasGroupTitlePrefix(input,title))return UncertainGroupChapter(map);
+        if(input.Contains("\uFFFD") && !HasGroupTitlePrefix(input,title) &&
+           GroupName(input.Split('[','\uFFFD')[0])!=GroupName(local.Title.Split('（','(')[0]))
+            return UncertainGroupChapter(map);
 
         if(progress.Success){
             int number,total;
@@ -328,6 +467,10 @@ internal sealed partial class MapCatalog {
                input.Equals(groupMatch.MapCode,StringComparison.OrdinalIgnoreCase))map=groupMatch;
         }
         if(map.Source!="未找到对应附件"){
+            if(map.MapCode=="" && map.Source=="地图目录 · 版本待确认" && !map.Title.EndsWith("]")){
+                map=map.Copy();
+                map.Title=title;
+            }
             if(map.Chapter!="" || chapter==0 || map.Title.EndsWith("]"))return map;
             map=map.Copy();
             map.Chapter="第 "+chapter+" 章";

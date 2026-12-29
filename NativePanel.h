@@ -82,10 +82,8 @@ struct Panel {
         Visit next[10]{};
         int n=0;
         for(int i=0;enabled && i<length && i<10;i++){
-            unsigned a,b,c,d,p;char trailing;
-            if(sscanf_s(items[i].address,"%3u.%3u.%3u.%3u:%5u%c",&a,&b,&c,&d,&p,&trailing,1u)!=5 ||
-                a>255||b>255||c>255||d>255||!p||p>65535)continue;
-            next[n++]={((Endpoint((a<<24)|(b<<16)|(c<<8)|d))<<16)|p,items[i].visited};
+            auto endpoint=GroupLevel::parseEndpoint(items[i].address);
+            if(endpoint)next[n++]={endpoint,items[i].visited};
         }
         if(recording==enabled && n==visitCount && !memcmp(next,visits,sizeof(next)))return false;
         recording=enabled;visitCount=n;memcpy(visits,next,sizeof(next));
@@ -95,7 +93,8 @@ struct Panel {
     template<size_t N> void formatRules(wchar_t (&out)[N],const Row& r) const{
         bool current=r.live && (phase==Ready || busy()) && pendingKey==key(r) && pendingVersion==version;
         int mode=current && ruleMode?ruleMode:r.mode;
-        if(!r.live){wcscpy_s(out,sheet.magic==cachedMagic?L"上次地图  -  待刷新":L"未响应");return;}
+        if(!r.live){wcscpy_s(out,sheet.magic==cachedMagic?L"上次地图  -  待刷新":
+            groupMaps[&r-sheet.rows].chapter?L"组服资料 · 待响应":L"未响应");return;}
         if(mode==2 || mode==4 || mode==5 || mode==6 || mode==7){
             wcscpy_s(out,modeName(mode));return;
         }
@@ -162,7 +161,8 @@ struct Panel {
             players>=0 && capacity>0;
     }
     bool matches(const Row& r)const{
-        if(modeFilter && (!r.live || sheet.magic==cachedMagic || (modeFilter==unknownChoice?r.mode!=0:r.mode!=modeFilter)))return false;
+        if(modeFilter && ((!r.live && !groupMaps[&r-sheet.rows].chapter) || sheet.magic==cachedMagic ||
+           (modeFilter==unknownChoice?r.mode!=0:r.mode!=modeFilter)))return false;
         if(recentOnly && rank(key(r))==10)return false;
         if(hideOffline && !r.live && sheet.magic!=cachedMagic)return false;
         if(only && !stars.contains(key(r)))return false;
@@ -261,7 +261,7 @@ struct Panel {
         InterlockedExchange(&batch.revision,stamp-1);
         LONG count=0;
         for(unsigned i=0;i<sheet.count && i<1024;i++){
-            if(!sheet.rows[i].live || !*groupMaps[i].page.url)continue;
+            if(!*groupMaps[i].page.url)continue;
             auto& row=batch.rows[count++];
             row.hint=groupMaps[i];
             wcscpy_s(row.raw,sheet.rows[i].raw);
@@ -340,11 +340,11 @@ struct Panel {
 #ifdef SERVER_PLUS_MAP_COMPARE
             if(version==revision.load())enriched=MapCompare::capture(sheet,version,modePass,-1,groupMaps);
 #else
-            if(version==revision.load())enriched=GroupLevel::supplementMaps(sheet,groupMaps);
+            if(version==revision.load())enriched=GroupLevel::supplementMaps(sheet,groupMaps,-1,modePass==3);
 #endif
         }
         if(fresh || enriched)publishCandidates();
-        if(fresh || load || (enriched && (modeFilter || *query)) || (mapsChanged && *query)){
+        if(fresh || load || (enriched && (modeFilter || *query || modePass==3)) || (mapsChanged && *query)){
             rebuild();
             if(!liveSelection())joinTarget=0;
             return true;
@@ -536,7 +536,7 @@ struct Panel {
             btn(82,top,624,rowId+i,L"");
             if(index==selected)label(84,top+8,16,L"›");
             label(100,top+8,181,r.name);
-            label(286,top+8,65,sheet.magic==cachedMagic?L"待刷新":!r.live?L"—":r.mode?modeName(r.mode):L"未知");
+            label(286,top+8,65,sheet.magic==cachedMagic?L"待刷新":!r.live?(groupMaps[index].chapter?L"组服":L"—"):r.mode?modeName(r.mode):L"未知");
             wchar_t mapText[160]{};
             label(356,top+8,179,GroupLevel::mapLabel(r,groupMaps[index],mapText));
             int players,capacity;

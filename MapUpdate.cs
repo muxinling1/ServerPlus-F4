@@ -26,6 +26,7 @@ internal static partial class Probe {
         readonly Func<string,byte[]> fetch;
         State state;
         internal Dictionary<string,MapInfo> Index {get;private set;}
+        internal Dictionary<string,CatalogEntry> GroupDirectory {get;private set;}
         // Group pages are evidence for the current session only. Never write a
         // server's proposed page into the persistent map directory.
         readonly Dictionary<string,CatalogEntry> reviewed=new Dictionary<string,CatalogEntry>();
@@ -70,6 +71,7 @@ internal static partial class Probe {
             this.fetch=fetch;
             state=Load(path)??Load(path+".bak")??new State();
             Index=Build(state);
+            GroupDirectory=MapCatalog.GroupDirectory(state.Directory);
         }
         static Dictionary<string,MapInfo> Build(State data){
             return MapCatalog.BuildOnline(data.Directory,data.Items.Values.ToDictionary(x=>x.Id));
@@ -249,6 +251,7 @@ internal static partial class Probe {
             Save(data);
             state=data;
             Index=index;
+            GroupDirectory=MapCatalog.GroupDirectory(data.Directory);
             return more || data.Pending.Count>0?Status.Partial:data.SitePending?Status.SitesOffline:Status.Updated;
         }
     }

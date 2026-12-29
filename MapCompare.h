@@ -89,6 +89,7 @@ struct Entry {
 struct NativeOnly {
     unsigned slot;
     int row;
+    bool accepted,linked;
     Probe probe;
     GroupIdentity identity;
 };
@@ -133,6 +134,7 @@ inline bool scan(Sheet& sheet,Manager* mgr,Symbols* keys,Report& report,int sele
         wcscpy_s(entry.label,row.map);
     }
     const Fields fields(keys);
+    Unlisted unlisted(sheet,hints,fields,keys);
     const int addresses[]={keys->symbol("adronline",false),keys->symbol("connectstring",false),keys->symbol("adrlocal",false)};
     const ProbeFields probes(keys);
     const int mode=keys->symbol("mode",false);
@@ -163,10 +165,17 @@ inline bool scan(Sheet& sheet,Manager* mgr,Symbols* keys,Report& report,int sele
         extra.identity.chapter=details.chapter;
         extra.probe=probes.read(find(game,fields.mission));
         if(!sv)return;
+        if(report.pass==3 && hints){
+            int index=unlisted.add(sv,game);
+            if(index>=0){
+                extra.accepted=hints[index].chapter!=0;
+                extra.linked=*hints[index].page.url!=0;
+            }
+        }
         for(int key:addresses){
             auto address=value(find(sv,key));
             if(!address || strnlen_s(address,32)>=32)continue;
-            for(unsigned i=0;i<sheet.count;i++){
+            for(unsigned i=0;i<report.count;i++){
                 const auto& row=sheet.rows[i];
                 if(row.live)continue;
                 char expected[32];
@@ -194,7 +203,7 @@ inline bool scan(Sheet& sheet,Manager* mgr,Symbols* keys,Report& report,int sele
         wchar_t label[160]{};
         wcsncpy_s(entry.label,mapLabel(sheet.rows[index],hint,label),_TRUNCATE);
     }
-    return changed;
+    return changed || unlisted.changed;
 }
 inline const char* compare(const Entry& entry){
     if(!entry.priority)return "unmatched";
@@ -353,7 +362,7 @@ inline bool write(const Report& report,const wchar_t* path){
         if(p.workshopId)fprintf(file,"%llu",p.workshopId);
         fprintf(file,"\t%d\t%d\t",p.version,p.author);
         if(p.hasBuiltin)fputs(p.builtin<0?"invalid":p.builtin?"1":"0",file);
-        fprintf(file,"\t%s\t%s\t0\t0\tnot_selected\t0\tnot_selected\t",p.host,p.shape);
+        fprintf(file,"\t%s\t%s\t%d\t%d\tnot_selected\t0\tnot_selected\t",p.host,p.shape,entry.accepted,entry.linked);
         fputc('\n',file);
     }
     bool ok=!ferror(file);

@@ -47,12 +47,31 @@ inline void readWebsite(KV* field,Page& probe){
     if(auto hash=wcschr(path,L'#'))*hash=0;
     if(!_wcsnicmp(path,L"www.",4))path+=4;
     // Reconstruct only a public item ID. Never forward tracking or redirect parameters.
+    if(!_wcsnicmp(path,L"l4dmaps.com/",12)){
+        // Preserve the legacy details page ID, never an arbitrary redirect target.
+        auto query=wcschr(path,L'?');
+        if(!query)return;
+        *query++=0;
+        if(_wcsicmp(path,L"l4dmaps.com/details.php") && _wcsicmp(path,L"l4dmaps.com/map.php"))return;
+        while(query && *query){
+            auto arg=query;
+            query=wcschr(arg,L'&');
+            if(query)*query++=0;
+            const wchar_t* digits=!_wcsnicmp(arg,L"file=",5)?arg+5:!_wcsnicmp(arg,L"id=",3)?arg+3:nullptr;
+            if(!digits)continue;
+            if(probe.pageId || !(probe.pageId=number(digits,12))){probe.pageId=0;return;}
+        }
+        if(probe.pageId)probe.website=Website::GameMaps;
+        return;
+    }
     if(!_wcsnicmp(path,L"steamcommunity.com/",19)){
         auto query=wcschr(path,L'?');
         if(!query)return;
         *query++=0;
         if(path[wcslen(path)-1]==L'/')path[wcslen(path)-1]=0;
         if(_wcsicmp(path,L"steamcommunity.com/sharedfiles/filedetails") &&
+           _wcsicmp(path,L"steamcommunity.com/sharedfiles/filedetails.php") &&
+           _wcsicmp(path,L"steamcommunity.com/workshop/filedetails.php") &&
            _wcsicmp(path,L"steamcommunity.com/workshop/filedetails"))return;
         while(query && *query){
             auto arg=query;
@@ -166,7 +185,15 @@ inline bool compatible(const Row& row,const Details& data){
         const auto stop=bracket && bracket<broken?bracket:broken;
         size_t n=stop-row.raw;
         while(n && row.raw[n-1]==L' ')--n;
-        if(!n || _wcsnicmp(row.raw,data.title,n))return false;
+        if(!n || _wcsnicmp(row.raw,data.title,n)){
+            // A2S may publish a localized alias before a truncated chapter.
+            // Pass it to the catalog only with a live mission ID and chapter.
+            if(!bracket || bracket>broken || !data.chapter || !usable(data.campaign) || n<2 ||
+               WideCharToMultiByte(CP_UTF8,0,row.raw,int(broken-row.raw),nullptr,0,nullptr,nullptr)<28)return false;
+            bool named=false;
+            for(auto p=bracket+1;p<broken;p++)if(*p>=0x4e00 && *p<=0x9fff)named=true;
+            if(!named)return false;
+        }
     }
     return true;
 }
@@ -195,7 +222,69 @@ template<class Match> inline bool applyHints(Sheet& sheet,PendingMode* rows,int 
     }
     return changed;
 }
-inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints,int selected=-1){
+// Only the panel's private snapshot is extended. A cache-only row has no
+// live response and cannot be used for joining or for querying server rules.
+struct Unlisted {
+    Sheet& sheet;
+    GroupHint* hints;
+    const Fields& fields;
+    int addresses[3],name,mode;
+    bool changed=false;
+    bool conflicts[1024]{};
+    Unlisted(Sheet& list,GroupHint* output,const Fields& f,Symbols* keys):
+        sheet(list),hints(output),fields(f),
+        addresses{keys->symbol("adronline",false),keys->symbol("connectstring",false),keys->symbol("adrlocal",false)},
+        name(keys->symbol("name",false)),mode(keys->symbol("mode",false)){}
+    int add(KV* server,KV* game){
+        if(!server || !hints)return -1;
+        auto flag=find(find(game,fields.mission),fields.builtin);
+        wchar_t builtin[4]{};
+        copyText(builtin,flag);
+        if(!flag || (flag->type==2?flag->number!=0:wcscmp(builtin,L"0")!=0))return -1;
+        Endpoint endpoint=0;
+        for(int key:addresses){
+            endpoint=parseEndpoint(value(find(server,key)));
+            if(endpoint)break;
+        }
+        if(!endpoint)return -1;
+        unsigned ip=unsigned(endpoint>>16);
+        auto port=static_cast<unsigned short>(endpoint);
+        unsigned index=0;
+        for(;index<sheet.count;index++){
+            auto& row=sheet.rows[index];
+            if(row.ip==ip && row.port==port)break;
+        }
+        if(index>=1024 || conflicts[index] || (index<sheet.count && sheet.rows[index].live))return -1;
+        MapMatch match{};
+        match.native=fields.read(game);
+        Row candidate{};
+        candidate.live=1;
+        auto hint=hintFor(candidate,match);
+        if(!hint.chapter || !*hint.campaign || !usable(hint.title))return -1;
+        if(index==sheet.count){
+            candidate.live=0;candidate.ip=ip;candidate.port=port;
+            candidate.misses=3;
+            copyText(candidate.name,find(server,name));
+            if(!clean(candidate.name) || !*candidate.name)wcscpy_s(candidate.name,L"Steam 组服务器");
+            wcscpy_s(candidate.players,L"—");wcscpy_s(candidate.ping,L"未响应");
+            sheet.rows[sheet.count++]=candidate;
+        }else if(hints[index].chapter){
+            if(memcmp(&hints[index],&hint,sizeof(hint))){
+                hints[index]={};
+                conflicts[index]=true;
+                changed=true;
+            }
+            return int(index);
+        }
+        auto& row=sheet.rows[index];
+        row.mode=static_cast<unsigned char>(modeCode(value(find(game,mode))));
+        row.raw[0]=row.map[0]=0;
+        hints[index]=hint;
+        changed=true;
+        return int(index);
+    }
+};
+inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints,int selected=-1,bool includeUnlisted=false){
     static PendingMode rows[1024];
     static MapMatch matches[1024];
     int n=indexRows(sheet,rows,true);
@@ -207,10 +296,13 @@ inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints,in
     }
     for(int i=0;i<n;i++)matches[rows[i].index]={};
     const Fields fields(keys);
+    Unlisted extra(sheet,hints,fields,keys);
     const int mode=keys->symbol("mode",false);
     collect(mgr,keys,rows,n,[&](PendingMode& p,KV* game,int priority){
         record(matches[p.index],fields.read(game),priority);
         recordMode(p,game,priority,mode);
+    },[&](int,KV* server,KV* game,int matched){
+        if(includeUnlisted && selected<0 && matched<0)extra.add(server,game);
     });
     if(selected>=0){
         if(!matches[selected].priority)return false;
@@ -219,23 +311,34 @@ inline bool fillMaps(Sheet& sheet,Manager* mgr,Symbols* keys,GroupHint* hints,in
         hints[selected]=next;
         return true;
     }
-    return applyHints(sheet,rows,n,matches,hints);
+    return applyHints(sheet,rows,n,matches,hints) || extra.changed;
 }
-inline bool supplementMaps(Sheet& sheet,GroupHint* hints,int selected=-1){
+inline bool supplementMaps(Sheet& sheet,GroupHint* hints,int selected=-1,bool includeUnlisted=false){
     if(disabled || !sheet.count || sheet.magic==cachedMagic)return false;
     __try{
         Manager* mgr;Symbols* keys;
-        return interfaces(mgr,keys) && fillMaps(sheet,mgr,keys,hints,selected);
+        return interfaces(mgr,keys) && fillMaps(sheet,mgr,keys,hints,selected,includeUnlisted);
     }__except(EXCEPTION_EXECUTE_HANDLER){disabled=true;return false;}
 }
 // Only replace unresolved labels. Preserve the original Steam value for the detail view.
 inline const wchar_t* mapLabel(const Row& row,const GroupHint& hint,wchar_t (&out)[160]){
-    const bool broken=wcschr(row.raw,L'\ufffd')!=nullptr;
+    const auto broken=wcschr(row.raw,L'\ufffd');
     if(!usable(hint.title) || (!broken && *row.raw && wcscmp(row.map,row.raw)))return row.map;
     const auto bracket=wcschr(row.raw,L'[');
     if(!broken && bracket && wcschr(bracket,L']'))return row.map;
     const wchar_t* title=hint.title;
-    if(!broken && !bracket && *row.raw && wcsspn(row.raw,L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=wcslen(row.raw))
+    wchar_t localized[48]{};
+    if(broken && bracket && bracket<broken){
+        size_t n=bracket-row.raw;
+        while(n && row.raw[n-1]==L' ')--n;
+        if(n && _wcsnicmp(row.raw,hint.title,n)){
+            wcsncpy_s(localized,row.raw,n);
+            title=localized;
+        }
+    }
+    if(!broken && !bracket && *row.raw && wcsspn(row.raw,L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=wcslen(row.raw) &&
+       (WideCharToMultiByte(CP_UTF8,0,row.raw,-1,nullptr,0,nullptr,nullptr)<30 ||
+        _wcsnicmp(row.raw,hint.title,wcslen(row.raw))))
         title=row.raw;
     if(hint.chapter)swprintf_s(out,L"%s [第%d章]",title,hint.chapter);
     else wcscpy_s(out,title);

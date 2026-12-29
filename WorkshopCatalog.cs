@@ -21,6 +21,8 @@ internal sealed class CatalogEntry {
     public ulong Id;
     public bool PageVerified,NeedsCodes,Priority;
     internal string[] Parts;
+    internal string[] Chapters;
+    internal bool PartsReviewed;
     internal string Version="",Reason="";
     internal bool AllowNativePage;
     internal bool Collection;
@@ -48,7 +50,7 @@ internal sealed partial class MapCatalog {
             .Cast<Match>().Select(m=>m.Groups[1].Value).Where(c=>Regex.IsMatch(c,@"[_-]|\d"))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if(GoodCodes(commands))return commands;
-        var list=Regex.Match(body,@"(?i)(?:建图代码|地图代码|关卡代码|map\s*(?:codes?|names?)|console\s+names?|map launch commands)\s*[:：]?\s*([a-z0-9_.,，\s-]{3,6000})");
+        var list=Regex.Match(body,@"(?i)(?:建图代码|地图代码|关卡代码|map\s*(?:codes?|names?)(?:\s+in\s+the\s+console)?|console\s+names?|map launch commands)\s*[:：]?\s*([a-z0-9_.,，\s-]{3,6000})");
         if(!list.Success)return new string[0];
         var codes=Regex.Split(list.Groups[1].Value.Trim(),@"[\s,，]+")
             .TakeWhile(c=>ValidCode.IsMatch(c) && Regex.IsMatch(c,@"[_-]|\d")).ToArray();

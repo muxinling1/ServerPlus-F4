@@ -67,6 +67,7 @@ internal static partial class Probe {
         public void Start(WorkshopQuery workshop,string folder){
             updater=new MapUpdate(folder,workshop.Read,MapCatalog.GetPublic);
             catalog.online=updater.Index;
+            catalog.groupDirectory=updater.GroupDirectory;
             var worker=new Thread(Loop);worker.IsBackground=true;worker.Start();
         }
         public void SetRows(string[] maps){rows=maps;}
@@ -108,6 +109,7 @@ internal static partial class Probe {
                 updating=null;
                 if(status!=MapUpdate.Status.Failed){
                     catalog.online=updater.Index;
+                    catalog.groupDirectory=updater.GroupDirectory;
                     changed=true;
                     reviewPending=candidates.Length!=0;
                 }
@@ -223,6 +225,7 @@ internal static partial class Probe {
                             lock(catalogLock){
                                 updated.remote=catalog.remote;
                                 updated.online=catalog.online;
+                                updated.groupDirectory=catalog.groupDirectory;
                                 updated.groupPages=catalog.groupPages;
                                 catalog=updated;
                                 catalogRevision++;
